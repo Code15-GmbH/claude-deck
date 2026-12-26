@@ -141,6 +141,97 @@ code { font-family: var(--mono); background: var(--strip); padding: .1em .35em; 
 .mini.tap { cursor: pointer; }
 .mini.tap:hover, .mini.tap:focus-visible { border-color: var(--muted); color: var(--text); outline: none; }
 
+/* --- view switch --- */
+.views { display: flex; border: 1px solid var(--line); border-radius: 6px; overflow: hidden; }
+.views button { background: transparent; color: var(--muted); border: 0; padding: 4px 12px; font-size: .75em; cursor: pointer; }
+.views button + button { border-left: 1px solid var(--line); }
+.views button.on { background: var(--strip-2); color: var(--text); }
+
+/* --- network view: hub -> projects -> sessions --- */
+.net { position: relative; flex: 1; min-height: 34em; background: radial-gradient(ellipse at center, var(--panel), var(--bg) 72%); border: 1px solid var(--line); border-radius: 12px; overflow: hidden; }
+.net { touch-action: none; cursor: grab; }
+.net:active { cursor: grabbing; }
+.net-world { position: absolute; inset: 0; transform-origin: 0 0; user-select: none; -webkit-user-select: none; }
+.net-links { position: absolute; inset: 0; overflow: visible; }
+.net-zoom { position: absolute; right: 14px; top: 12px; z-index: 3; display: flex; border: 1px solid var(--line); border-radius: 6px; overflow: hidden; background: var(--panel); cursor: default; }
+.net-zoom button { background: transparent; color: var(--muted); border: 0; padding: 4px 11px; font-size: .8em; cursor: pointer; }
+.net-zoom button + button { border-left: 1px solid var(--line); }
+.net-zoom button:hover { color: var(--text); }
+.net-zoom-reset { font-family: var(--mono); min-width: 4.6em; }
+.net-detail { cursor: auto; }
+.link { stroke: var(--line); stroke-width: 1.5; transition: x1 .6s, y1 .6s, x2 .6s, y2 .6s; }
+.link.trunk { stroke-width: 2; }
+.link.done { stroke: color-mix(in srgb, var(--attn) 45%, var(--line)); }
+.link.waiting { stroke: var(--wait); }
+.link.working { stroke: var(--work); stroke-width: 2; stroke-dasharray: 5 9; animation: flow 1s linear infinite; }
+@keyframes flow { to { stroke-dashoffset: -14; } }
+
+.net-hub, .net-project, .net-agent { position: absolute; transition: left .6s, top .6s; }
+.net-hub { transform: translate(-50%, -50%); width: 6.4em; height: 6.4em; border-radius: 50%; background: var(--strip); border: 2px solid var(--line); display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 2px; }
+.net-hub b { font-family: var(--mono); font-size: 1.9em; line-height: 1; color: var(--work); }
+.net-hub small { font-size: .56em; color: var(--muted); text-transform: uppercase; letter-spacing: .06em; }
+
+.net-project { transform: translate(-50%, -50%); display: flex; align-items: center; gap: 8px; background: var(--strip-2); border: 2px solid var(--line); border-radius: 999px; padding: 5px 8px 5px 14px; white-space: nowrap; }
+.net-project-name { font-family: var(--mono); font-weight: 800; font-size: .85em; letter-spacing: .04em; text-transform: uppercase; }
+.net-project-count { font-family: var(--mono); font-size: .7em; font-weight: 700; color: var(--muted); background: var(--bg); border-radius: 999px; padding: 1px 8px; }
+.net-project.done { border-color: color-mix(in srgb, var(--attn) 60%, var(--line)); }
+.net-project.waiting { border-color: var(--wait); }
+.net-project.working { border-color: var(--work); }
+.net-project.working .net-project-count { color: var(--work); }
+
+.net-agent { width: 0; height: 0; padding: 0; border: 0; background: none; color: inherit; font: inherit; cursor: pointer; --c: var(--dim); }
+.net-agent.working { --c: var(--work); }
+.net-agent.waiting { --c: var(--wait); }
+.net-agent.done { --c: var(--attn); }
+.net-agent .dot { position: absolute; left: -.6em; top: -.6em; width: 1.2em; height: 1.2em; border-radius: 50%; background: var(--c); border: 3px solid var(--bg); box-shadow: 0 0 0 2px var(--c); }
+.net-agent.idle .dot { background: var(--strip-2); }
+.net-agent.working .dot { animation: pulse 1.6s ease-out infinite; }
+.net-agent.waiting .dot { animation: pulse .9s ease-out infinite; }
+@keyframes pulse {
+  0% { box-shadow: 0 0 0 2px var(--c), 0 0 0 2px color-mix(in srgb, var(--c) 70%, transparent); }
+  100% { box-shadow: 0 0 0 2px var(--c), 0 0 0 16px transparent; }
+}
+.net-agent .tag { position: absolute; width: max-content; max-width: 15em; display: flex; flex-direction: column; gap: 1px; font-size: .68em; text-align: left; background: color-mix(in srgb, var(--panel) 88%, transparent); border: 1px solid var(--line); border-left: 3px solid var(--band); border-radius: 5px; padding: 4px 8px; }
+.net-agent.right .tag { left: 1.6em; top: 0; transform: translateY(-50%); }
+.net-agent.left .tag { right: 1.6em; top: 0; transform: translateY(-50%); }
+.net-agent.top .tag { left: 0; bottom: 1.5em; transform: translateX(-50%); }
+.net-agent.bottom .tag { left: 0; top: 1.5em; transform: translateX(-50%); }
+.tag-title { font-weight: 600; color: var(--text); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.tag-sub { font-family: var(--mono); font-size: .85em; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.net-agent.working .tag-sub { color: var(--work); }
+.net-agent.waiting .tag-sub { color: var(--wait); }
+.net-agent.done .tag-sub { color: var(--attn); }
+.net-agent.idle .tag { opacity: .7; }
+.net-agent:hover .tag, .net-agent:focus-visible .tag, .net-agent.selected .tag { border-color: var(--text); border-left-color: var(--band); opacity: 1; }
+.net-agent:hover, .net-agent.selected { z-index: 2; }
+.net-agent:focus-visible { outline: none; }
+.net-empty { position: absolute; left: 0; right: 0; bottom: 18%; text-align: center; color: var(--dim); }
+
+.net-legend { position: absolute; right: 14px; bottom: 10px; display: flex; gap: 14px; font-size: .62em; color: var(--muted); text-transform: uppercase; letter-spacing: .08em; }
+.net-legend span::before { content: ''; display: inline-block; width: .8em; height: .8em; border-radius: 50%; margin-right: 6px; vertical-align: -.05em; background: var(--dim); }
+.net-legend .waiting::before { background: var(--wait); }
+.net-legend .working::before { background: var(--work); }
+.net-legend .done::before { background: var(--attn); }
+
+.net-detail { position: absolute; left: 14px; bottom: 14px; z-index: 3; width: min(30em, calc(100% - 28px)); background: var(--strip); border: 1px solid var(--muted); border-left: 6px solid var(--band); border-radius: 8px; padding: 12px 14px; box-shadow: 0 20px 60px rgba(0, 0, 0, .55); display: flex; flex-direction: column; gap: 8px; }
+.net-detail header { display: flex; align-items: baseline; gap: 10px; }
+.net-close { margin-left: auto; background: none; border: 0; color: var(--muted); font-size: 1.3em; line-height: 1; cursor: pointer; padding: 0 4px; }
+.net-close:hover { color: var(--text); }
+.net-detail-title { font-weight: 600; }
+.net-detail-meta { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 12px; font-size: .72em; color: var(--muted); }
+.net-detail.working .status { color: var(--work); border: 1px solid var(--work); }
+.net-detail.waiting .status { background: var(--wait); color: #1a0200; }
+.net-detail.done .status { background: var(--attn); color: #1a1200; }
+.net-detail.idle .status { border: 1px solid var(--line); }
+.net-detail p { margin: 0; font-size: .78em; line-height: 1.45; color: #c9d4e0; max-height: 9em; overflow: auto; }
+.net-detail p b { color: var(--dim); font-weight: 600; text-transform: uppercase; font-size: .8em; letter-spacing: .08em; margin-right: 8px; }
+.net-detail p.reason { color: var(--wait); }
+.net-detail footer { display: flex; align-items: center; gap: 12px; }
+.net-jump { background: transparent; color: var(--text); border: 1px solid var(--muted); border-radius: 6px; padding: 5px 12px; font-size: .75em; cursor: pointer; }
+.net-jump:hover { border-color: var(--text); }
+.net-jump-note { font-size: .72em; color: var(--wait); }
+.is-offline .net { filter: grayscale(.8); opacity: .6; }
+
 /* --- full-screen flash on arrival --- */
 .flash { position: fixed; inset: 0; pointer-events: none; display: flex; align-items: flex-start; justify-content: center; animation: flash 4.2s ease-out forwards; z-index: 10; }
 .flash.done { --c: var(--attn); }
@@ -167,7 +258,7 @@ code { font-family: var(--mono); background: var(--strip); padding: .1em .35em; 
   .flash span { font-size: 1.4em; }
 }
 @media (prefers-reduced-motion: reduce) {
-  .strip, .strip.fresh, .strip.waiting, .flash { animation-duration: .01s !important; animation-iteration-count: 1 !important; }
+  .strip, .strip.fresh, .strip.waiting, .flash, .link, .net-agent .dot { animation-duration: .01s !important; animation-iteration-count: 1 !important; }
 }
 
 .still *, .still *::before, .still *::after { animation: none !important; transition: none !important; }

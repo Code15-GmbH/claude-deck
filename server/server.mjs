@@ -37,18 +37,23 @@ export function urls(cfg, port, { exec = execFileSync, lan = lanAddresses } = {}
 }
 
 // --- enrichment helpers -----------------------------------------------------
-export function makeGitBranch({ exec = execFile, ttl = 60e3 } = {}) {
+function cachedGit(args, pick, { exec = execFile, ttl = 60e3 } = {}) {
   const cache = new Map();
   return (cwd) => new Promise((resolve) => {
     const hit = cache.get(cwd);
     if (hit && Date.now() - hit.at < ttl) return resolve(hit.value);
-    exec('git', ['-C', cwd, 'branch', '--show-current'], { timeout: 1500 }, (err, out) => {
-      const value = err ? '' : String(out).trim();
+    exec('git', ['-C', cwd, ...args], { timeout: 1500 }, (err, out) => {
+      const value = err ? '' : pick(String(out).trim());
       cache.set(cwd, { at: Date.now(), value });
       resolve(value);
     });
   });
 }
+export const makeGitBranch = (opts) => cachedGit(['branch', '--show-current'], (out) => out, opts);
+// Name of the repository a folder belongs to. Worktrees and subfolders answer with the main
+// checkout, so the network view can hang all their sessions on one project node.
+export const makeGitRepo = (opts) => cachedGit(['rev-parse', '--path-format=absolute', '--git-common-dir'],
+  (out) => (path.basename(out) === '.git' ? path.basename(path.dirname(out)) : ''), opts);
 
 export const alive = (pid) => { try { process.kill(pid, 0); return true; } catch (e) { return e.code === 'EPERM'; } };
 
@@ -85,6 +90,7 @@ export function createDeck({
   locate = locateAll,
   focus = focusSession,
   gitBranch = makeGitBranch(),
+  gitRepo = makeGitRepo(),
   isAlive = alive,
   saveDelay = 500,
   refreshDelay = 150,
@@ -134,6 +140,8 @@ export function createDeck({
         }
         const branch = s.cwd ? await gitBranch(s.cwd) : '';
         if (branch !== s.branch) { s.branch = branch; dirty = true; }
+        const repo = s.cwd ? await gitRepo(s.cwd) : '';
+        if (repo !== (s.repo || '')) { s.repo = repo; dirty = true; }
       }
       const still = live.filter((s) => s.status !== 'ended');
       const { locations, currentDesktop: cur } = await locate(still);

@@ -1,11 +1,13 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { ago, board, needsYou, profileOf, span, where } from './lib.js';
+import { board, needsYou, profileOf, STATUS_LABEL, when as whenOf, where } from './lib.js';
+import Network from './Network.jsx';
 
 // ---------------------------------------------------------------------------
 // URL options:  ?key=<viewToken>   required once (then remembered on this device)
 //               &minimal=1         hide prompt/result text (wall screen with visitors)
 //               &sound=1           chime when something finishes (kiosk; else use the button)
 //               &still=1           no animations (very weak hardware)
+//               &view=netz         start in the network view (else the last one used on this device)
 // ---------------------------------------------------------------------------
 const params = new URLSearchParams(location.search);
 const store = {
@@ -16,6 +18,8 @@ if (params.get('key')) store.set('deck.key', params.get('key'));
 const KEY = params.get('key') || store.get('deck.key') || '';
 const MINIMAL = params.get('minimal') === '1';
 const STILL = params.get('still') === '1'; // no motion (weak hardware, screenshots)
+
+const VIEW = ['board', 'netz'].includes(params.get('view')) ? params.get('view') : store.get('deck.view') === 'netz' ? 'netz' : 'board';
 
 const FRESH_MS = 90e3; // strip glows this long after it finished
 const COLD_MS = 30 * 60e3; // then dims after 30 min without reaction
@@ -71,6 +75,11 @@ const ack = (id, acked) => fetch(`/api/ack?key=${encodeURIComponent(KEY)}`, {
   method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ id, acked }),
 }).catch(() => {});
 
+// brings the session's terminal to the front on the Mac; resolves to whether that worked
+const focus = (id) => fetch(`/api/focus?key=${encodeURIComponent(KEY)}`, {
+  method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ id }),
+}).then((r) => r.ok, () => false);
+
 // tappable strip; a tap that ends a text selection does not count
 const tap = (fn, title) => ({
   role: 'button', tabIndex: 0, title,
@@ -90,13 +99,8 @@ function Strip({ s, now, compact, onAck }) {
   const since = s.attentionAt ? now - s.attentionAt : 0;
   const state = s.status === 'waiting' ? 'waiting' : s.status;
   const heat = s.status === 'done' || s.status === 'waiting' ? (since < FRESH_MS ? 'fresh' : since > COLD_MS ? 'cold' : 'warm') : '';
-  let when = '';
-  if (s.status === 'done') when = `fertig ${ago(since)}`;
-  else if (s.status === 'waiting') when = `wartet ${ago(since).replace('vor ', 'seit ')}`;
-  else if (s.status === 'working') when = `läuft seit ${span(now - (s.turnStartedAt || s.updatedAt))}`;
-  else if (s.status === 'ended') when = `beendet ${ago(now - (s.endedAt || s.updatedAt))}`;
-  else when = `offen seit ${span(now - s.startedAt)}`;
-  const statusLabel = { done: 'FERTIG', waiting: 'FREIGABE', working: 'IN ARBEIT', idle: 'BEREIT', ended: 'ENDE' }[state];
+  const when = whenOf(s, now);
+  const statusLabel = STATUS_LABEL[state];
 
   if (compact) {
     const back = s.ackedAt && (s.status === 'done' || s.status === 'waiting') ? tap(() => ack(s.id, false), 'Antippen: zurück nach „Braucht dich“') : null;
@@ -151,6 +155,7 @@ export default function App() {
   const [sound, setSound] = useState(params.get('sound') === '1' || store.get('deck.sound') === '1');
   const [flash, setFlash] = useState(null);
   const [leftHidden, setLeftHidden] = useState(store.get('deck.leftHidden') === '1'); // left bay collapsed for focus
+  const [view, setView] = useState(VIEW);
   const prev = useRef(null);
 
   const sessions = snap?.sessions || [];
@@ -178,6 +183,10 @@ export default function App() {
 
   const toggleSound = () => { const v = !sound; setSound(v); store.set('deck.sound', v ? '1' : '0'); if (v) chime('done'); };
   const toggleLeft = () => { const v = !leftHidden; setLeftHidden(v); store.set('deck.leftHidden', v ? '1' : '0'); };
+  const show = (v) => {
+    setView(v); store.set('deck.view', v);
+    const url = new URL(location.href); url.searchParams.set('view', v); history.replaceState(null, '', url);
+  };
   const offline = status === 'offline' || (status === 'live' && Date.now() - lastSeen > 45e3);
 
   if (status === 'denied') {
@@ -199,6 +208,10 @@ export default function App() {
           {snap?.currentDesktop?.length > 0 && <span className="here">Mac ist auf {snap.currentDesktop.join(', ')}</span>}
         </div>
         <div className="right">
+          <span className="views">
+            <button className={view === 'board' ? 'on' : ''} onClick={() => show('board')}>Board</button>
+            <button className={view === 'netz' ? 'on' : ''} onClick={() => show('netz')}>Netz</button>
+          </span>
           <button className={`sound ${sound ? 'on' : ''}`} onClick={toggleSound} title="Ton bei fertig/Freigabe">{sound ? 'Ton an' : 'Ton aus'}</button>
           <span className={`conn ${offline ? 'off' : status}`}>{offline ? 'keine Verbindung' : status === 'live' ? 'live' : 'verbinde…'}</span>
           <span className="clock">{clock(now0)}</span>
@@ -207,18 +220,22 @@ export default function App() {
 
       {offline && <div className="offline-banner">Keine Verbindung zum Mac seit {clock(lastSeen)} — Anzeige ist eingefroren.</div>}
 
-      <div className={`bays ${leftHidden ? 'left-hidden' : ''}`}>
-        {leftHidden
-          ? <button className="bay-rail" onClick={toggleLeft} title="Antippen zum Einblenden"><span className="count">{b.attention.length}</span><span className="label">Braucht dich</span></button>
-          : <Bay title="Braucht dich" hint="neueste oben · Streifen antippen = erledigt" list={b.attention} now={now} empty="Nichts wartet auf dich." onToggle={toggleLeft} onAck={ack} />}
-        <Bay title="In Arbeit" list={b.working} now={now} empty="Gerade arbeitet keine Session." />
-      </div>
+      {view === 'netz' ? <Network sessions={sessions} now={now} minimal={MINIMAL} onFocus={focus} /> : (
+        <>
+        <div className={`bays ${leftHidden ? 'left-hidden' : ''}`}>
+          {leftHidden
+            ? <button className="bay-rail" onClick={toggleLeft} title="Antippen zum Einblenden"><span className="count">{b.attention.length}</span><span className="label">Braucht dich</span></button>
+            : <Bay title="Braucht dich" hint="neueste oben · Streifen antippen = erledigt" list={b.attention} now={now} empty="Nichts wartet auf dich." onToggle={toggleLeft} onAck={ack} />}
+          <Bay title="In Arbeit" list={b.working} now={now} empty="Gerade arbeitet keine Session." />
+        </div>
 
-      {b.quiet.length > 0 && (
-        <section className="quiet">
-          <h3>Ruhig</h3>
-          <div className="quiet-list">{b.quiet.map((s) => <Strip key={s.id} s={s} now={now} compact />)}</div>
-        </section>
+        {b.quiet.length > 0 && (
+          <section className="quiet">
+            <h3>Ruhig</h3>
+            <div className="quiet-list">{b.quiet.map((s) => <Strip key={s.id} s={s} now={now} compact />)}</div>
+          </section>
+        )}
+        </>
       )}
 
       {flash && <div key={flash.at} className={`flash ${flash.kind}`}><span>{flash.kind === 'waiting' ? 'Freigabe nötig' : 'Fertig'} · {flash.label}</span></div>}

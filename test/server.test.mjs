@@ -4,7 +4,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, test, vi } from 'vitest';
-import { alive, createDeck, makeGitBranch, MIME, readBody, safeEqual, urls, viewKey } from '../server/server.mjs';
+import { alive, createDeck, makeGitBranch, makeGitRepo, MIME, readBody, safeEqual, urls, viewKey } from '../server/server.mjs';
 
 const cfg = { ingestToken: 'in-token', viewToken: 'view-token' };
 let tmp, deck, base;
@@ -20,6 +20,7 @@ async function start(opts = {}) {
     locate: fakeLocate(),
     focus: vi.fn(async () => ({ ok: true, reason: 'iterm' })),
     gitBranch: vi.fn(async () => 'main'),
+    gitRepo: vi.fn(async () => 'proj'),
     isAlive: () => true,
     saveDelay: 0,
     refreshDelay: 0,
@@ -68,6 +69,18 @@ test('makeGitBranch caches per folder', async () => {
   const failing = makeGitBranch({ exec: (cmd, args, opts, cb) => cb(new Error('not a repo')), ttl: -1 });
   assert.equal(await failing('/b'), '');
   assert.equal(typeof makeGitBranch(), 'function');
+});
+
+test('makeGitRepo names the main checkout, also for worktrees and subfolders', async () => {
+  const exec = vi.fn((cmd, args, opts, cb) => cb(null, '/code/kanzki/.git\n'));
+  const repo = makeGitRepo({ exec });
+  assert.equal(await repo('/code/kanzki/.claude/worktrees/x'), 'kanzki');
+  assert.deepEqual(exec.mock.calls[0][1], ['-C', '/code/kanzki/.claude/worktrees/x', 'rev-parse', '--path-format=absolute', '--git-common-dir']);
+  const odd = makeGitRepo({ exec: (cmd, args, opts, cb) => cb(null, '/code/app/.git/modules/sub\n') });
+  assert.equal(await odd('/code/app/sub'), '');
+  const failing = makeGitRepo({ exec: (cmd, args, opts, cb) => cb(new Error('not a repo')) });
+  assert.equal(await failing('/tmp'), '');
+  assert.equal(typeof makeGitRepo(), 'function');
 });
 
 test('alive: running, missing and foreign processes', () => {
@@ -126,6 +139,7 @@ test('events need the ingest token and update the state', async () => {
   await tick(); // scheduled refresh: branch and location arrive
   const after = await (await fetch(base + '/api/state?key=view-token')).json();
   assert.equal(after.sessions[0].branch, 'main');
+  assert.equal(after.sessions[0].repo, 'proj');
   assert.deepEqual(after.sessions[0].location, { app: 'iTerm', tab: 1 });
   assert.deepEqual(after.currentDesktop, ['Desktop 1']);
   // the state was saved to disk

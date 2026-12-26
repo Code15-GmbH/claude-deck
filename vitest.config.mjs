@@ -17,8 +17,9 @@ export default defineConfig({
         'hook/claude-deck-hook.mjs',
         'plugin/src/plugin.js',
         'web/src/main.jsx',
-        // React view (DOM, EventSource, AudioContext); its logic lives in web/src/lib.js
+        // React views (DOM, EventSource, AudioContext); their logic lives in web/src/lib.js
         'web/src/App.jsx',
+        'web/src/Network.jsx',
         // dev tool that plays fake sessions against a running server
         'scripts/simulate.mjs',
       ],

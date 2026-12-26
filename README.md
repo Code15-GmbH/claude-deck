@@ -99,7 +99,9 @@ Key labels and the dashboard are in German for now.
 
 ## Dashboard
 
-Open `http://<mac>.local:4777/?key=<viewToken>` on a tablet (`npm run urls` prints the links). The device remembers the key. URL options: `minimal=1` hides prompts and results, `sound=1` chimes on finished and permission, `still=1` disables animations. For a Raspberry Pi wall screen:
+Open `http://<mac>.local:4777/?key=<viewToken>` on a tablet (`npm run urls` prints the links). The device remembers the key. URL options: `minimal=1` hides prompts and results, `sound=1` chimes on finished and permission, `still=1` disables animations.
+
+The switch **Board / Netz** in the top bar changes between the board and the network view (`view=netz` opens it directly): the hub in the middle, one node per project, and each open session on its project, coloured by status. Working sessions pulse and their lines move. Sessions in a worktree or a subfolder hang on their repository. A click on a session shows its task, result and location and can jump to its terminal. Mouse wheel or pinch zooms towards the pointer, dragging moves the net, and the percentage at the top right goes back to 100 %. For a Raspberry Pi wall screen:
 
 ```sh
 chromium-browser --kiosk --noerrdialogs --disable-infobars --autoplay-policy=no-user-gesture-required \
