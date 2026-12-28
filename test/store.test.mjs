@@ -1,6 +1,6 @@
 import { test } from 'vitest';
 import assert from 'node:assert/strict';
-import { acknowledge, applyEvent, board, prune } from '../server/store.mjs';
+import { acknowledge, applyEvent, board, displayState, prune } from '../server/store.mjs';
 
 const ev = (event, extra = {}) => ({ event, sessionId: 'a', cwd: '/x/figoca', profile: 'planni', ts: 1000, ...extra });
 
@@ -181,4 +181,43 @@ test('board quiet row: newest activity first, ack time counts as activity', () =
   assert.deepEqual(b.quiet.map((x) => x.id), ['b', 'c', 'a']);
   assert.deepEqual(b.working.map((x) => x.id), ['w2', 'w1']);
   assert.deepEqual(b.attention.map((x) => x.id), ['d1']);
+});
+
+test('a finished turn that ends with a question is "asks" until it is checked off or prompted again', () => {
+  const s = {};
+  applyEvent(s, ev('UserPromptSubmit', { prompt: 'x' }));
+  assert.equal(displayState(s.a), 'working');
+  applyEvent(s, ev('Stop', { asks: true, contextWindow: 1000000, ts: 2000 }));
+  assert.equal(displayState(s.a), 'asks');
+  assert.equal(s.a.contextWindow, 1000000);
+  acknowledge(s, 'a', true);
+  assert.equal(displayState(s.a), 'idle');
+  applyEvent(s, ev('UserPromptSubmit', { prompt: 'ja', ts: 3000 }));
+  assert.equal(s.a.asks, false);
+  applyEvent(s, ev('Stop', { ts: 4000 }));
+  assert.equal(displayState(s.a), 'done');
+  assert.equal(s.a.contextWindow, 1000000); // kept when a Stop does not say it
+});
+
+test('only a permission prompt is marked as answerable', () => {
+  const s = {};
+  applyEvent(s, ev('Notification', { notificationType: 'permission_prompt', message: 'm' }));
+  assert.equal(s.a.waitingKind, 'permission');
+  assert.equal(displayState(s.a), 'waiting');
+  applyEvent(s, ev('Notification', { notificationType: 'elicitation_dialog', message: 'm' }));
+  assert.equal(s.a.waitingKind, 'dialog');
+  applyEvent(s, ev('Notification', { message: 'Claude needs your permission to use Bash' }));
+  assert.equal(s.a.waitingKind, 'permission');
+  applyEvent(s, ev('UserPromptSubmit', { prompt: 'x' }));
+  assert.equal(s.a.waitingKind, '');
+});
+
+test('a turn started by the harness keeps the user\'s task on display', () => {
+  const s = {};
+  applyEvent(s, ev('UserPromptSubmit', { prompt: '<task-notification> done' }));
+  assert.equal(s.a.prompt, '<task-notification> done'); // nothing better known yet
+  applyEvent(s, ev('UserPromptSubmit', { prompt: 'bau das' }));
+  applyEvent(s, ev('UserPromptSubmit', { prompt: ' <agent-message from="x"> report' }));
+  assert.equal(s.a.prompt, 'bau das');
+  assert.equal(s.a.turns, 3);
 });

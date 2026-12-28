@@ -1,13 +1,17 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { board, needsYou, profileOf, STATUS_LABEL, when as whenOf, where } from './lib.js';
+import { activity, board, contextOf, gitBadges, needsYou, profileOf, stateOf, STATUS_LABEL, urgency, when as whenOf, where } from './lib.js';
 import Network from './Network.jsx';
+import Day from './Day.jsx';
 
 // ---------------------------------------------------------------------------
 // URL options:  ?key=<viewToken>   required once (then remembered on this device)
 //               &minimal=1         hide prompt/result text (wall screen with visitors)
 //               &sound=1           chime when something finishes (kiosk; else use the button)
 //               &still=1           no animations (very weak hardware)
-//               &view=netz         start in the network view (else the last one used on this device)
+//               &view=netz|tag     start in the network or day view (else the last one used on this device)
+//               &rotate=30         wall screen: change the view every 30 s (&views=board,netz,tag picks which)
+//               &night=22-7        wall screen: dim between 22 and 7 o'clock unless something waits for you
+//               &control=<token>   show Erlauben/Ablehnen on permission prompts (needs allowAnswers in the config)
 // ---------------------------------------------------------------------------
 const params = new URLSearchParams(location.search);
 const store = {
@@ -19,7 +23,14 @@ const KEY = params.get('key') || store.get('deck.key') || '';
 const MINIMAL = params.get('minimal') === '1';
 const STILL = params.get('still') === '1'; // no motion (weak hardware, screenshots)
 
-const VIEW = ['board', 'netz'].includes(params.get('view')) ? params.get('view') : store.get('deck.view') === 'netz' ? 'netz' : 'board';
+const VIEWS = ['board', 'netz', 'tag'];
+const VIEW = VIEWS.includes(params.get('view')) ? params.get('view') : VIEWS.includes(store.get('deck.view')) ? store.get('deck.view') : 'board';
+const ROTATE = Math.max(0, Number(params.get('rotate')) || 0) * 1000;
+const ROTATE_VIEWS = (params.get('views') || 'board,netz').split(',').filter((v) => VIEWS.includes(v));
+const NIGHT = (params.get('night') || '').match(/^(\d{1,2})-(\d{1,2})$/)?.slice(1).map(Number) || null;
+if (params.get('control')) store.set('deck.control', params.get('control'));
+const CONTROL = params.get('control') || store.get('deck.control') || '';
+const REMIND_MS = 5 * 60e3; // with sound on, an open permission or question chimes again this often
 
 const FRESH_MS = 90e3; // strip glows this long after it finished
 const COLD_MS = 30 * 60e3; // then dims after 30 min without reaction
@@ -80,6 +91,33 @@ const focus = (id) => fetch(`/api/focus?key=${encodeURIComponent(KEY)}`, {
   method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ id }),
 }).then((r) => r.ok, () => false);
 
+// answers a permission prompt in the session's terminal; resolves to whether that worked
+const answer = (id, what) => fetch(`/api/answer?key=${encodeURIComponent(KEY)}&control=${encodeURIComponent(CONTROL)}`, {
+  method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ id, answer: what }),
+}).then((r) => r.ok, () => false);
+// only a permission prompt whose tool call is known can be answered from here
+const answerable = (s, on) => Boolean(on && CONTROL && s.status === 'waiting' && s.waitingKind === 'permission' && s.tool?.state === 'ask');
+
+function Marks({ s }) {
+  const c = contextOf(s);
+  const marks = gitBadges(s).filter((m) => m.kind !== 'dirty' && m.kind !== 'ahead');
+  if (c?.pct >= 80) marks.unshift({ kind: c.pct >= 90 ? 'fail' : 'pending', text: `Kontext ${c.pct} %` });
+  if (!marks.length) return null;
+  return <span className="marks">{marks.map((m) => <span key={m.text} className={`mark ${m.kind}`}>{m.text}</span>)}</span>;
+}
+
+function Answer({ s }) {
+  const [note, setNote] = useState('');
+  const send = (what) => async (e) => { e.stopPropagation(); setNote('…'); setNote((await answer(s.id, what)) ? '' : 'nicht möglich'); };
+  return (
+    <span className="answer" onClick={(e) => e.stopPropagation()}>
+      <button className="allow" onClick={send('allow')}>Erlauben</button>
+      <button className="deny" onClick={send('deny')}>Ablehnen</button>
+      {note && <span className="answer-note">{note}</span>}
+    </span>
+  );
+}
+
 // tappable strip; a tap that ends a text selection does not count
 const tap = (fn, title) => ({
   role: 'button', tabIndex: 0, title,
@@ -94,11 +132,13 @@ function useNow(ms = 5000) {
 }
 
 // --- UI ----------------------------------------------------------------------
-function Strip({ s, now, compact, onAck }) {
+function Strip({ s, now, compact, onAck, answers }) {
   const p = profileOf(s.profile);
   const since = s.attentionAt ? now - s.attentionAt : 0;
-  const state = s.status === 'waiting' ? 'waiting' : s.status;
-  const heat = s.status === 'done' || s.status === 'waiting' ? (since < FRESH_MS ? 'fresh' : since > COLD_MS ? 'cold' : 'warm') : '';
+  const state = stateOf(s) === 'asks' ? 'asks' : s.status;
+  // a finished strip cools down; an open permission or question gets louder instead
+  const heat = s.status === 'done' || s.status === 'waiting' ? (since < FRESH_MS ? 'fresh' : since > COLD_MS && state === 'done' ? 'cold' : 'warm') : '';
+  const doing = activity(s);
   const when = whenOf(s, now);
   const statusLabel = STATUS_LABEL[state];
 
@@ -114,7 +154,7 @@ function Strip({ s, now, compact, onAck }) {
     );
   }
   return (
-    <article className={`strip ${state} ${heat} ${onAck ? 'tap' : ''}`} style={{ '--band': p.color }} {...(onAck ? tap(() => onAck(s.id, true), 'Antippen: erledigt, vom Board nehmen') : null)}>
+    <article className={`strip ${state} ${heat} u${urgency(s, now)} ${onAck ? 'tap' : ''}`} style={{ '--band': p.color }} {...(onAck ? tap(() => onAck(s.id, true), 'Antippen: erledigt, vom Board nehmen') : null)}>
       <div className="band"><span>{p.label}</span></div>
       <div className="body">
         <div className="row1">
@@ -122,7 +162,8 @@ function Strip({ s, now, compact, onAck }) {
           {s.branch && <span className="branch">{s.branch}</span>}
           <span className="title">{s.title || (MINIMAL ? '' : s.prompt) || 'ohne Titel'}</span>
         </div>
-        {!MINIMAL && s.status === 'waiting' && s.waitingReason && <div className="line reason">{s.waitingReason}</div>}
+        {!MINIMAL && s.status === 'waiting' && (s.tool?.state === 'ask' ? <div className="line reason"><b>Will</b>{doing}{s.tool.detail && s.tool.detail !== s.tool.label ? ` · ${s.tool.detail}` : ''}</div> : s.waitingReason && <div className="line reason">{s.waitingReason}</div>)}
+        {!MINIMAL && s.status === 'working' && doing && <div className="line doing"><b>Gerade</b>{doing}{s.subagents?.length ? ` · ${s.subagents.length} Helfer` : ''}</div>}
         {!MINIMAL && s.prompt && <div className="line"><b>Auftrag</b>{s.prompt}</div>}
         {!MINIMAL && s.status === 'done' && s.lastMessage && <div className="line result"><b>Ergebnis</b>{s.lastMessage}</div>}
       </div>
@@ -130,18 +171,20 @@ function Strip({ s, now, compact, onAck }) {
         <span className="status">{statusLabel}</span>
         <span className="when">{when}</span>
         <span className="where">{where(s)}</span>
+        <Marks s={s} />
+        {answerable(s, answers) && <Answer s={s} />}
       </div>
     </article>
   );
 }
 
 // `onToggle` makes the header tappable (collapses the bay); `onAck` makes each strip tappable (clears it).
-function Bay({ title, hint, list, now, empty, onToggle, onAck }) {
+function Bay({ title, hint, list, now, empty, onToggle, onAck, answers }) {
   return (
     <section className="bay">
       <header className={`bay-head ${onToggle ? 'tap' : ''}`} onClick={onToggle} title={onToggle ? 'Antippen zum Ausblenden' : undefined}><h2>{title}</h2><span className="count">{list.length}</span>{hint && <span className="hint">{hint}</span>}</header>
       <div className="bay-list">
-        {list.length ? list.map((s) => <Strip key={`${s.id}-${s.status}`} s={s} now={now} onAck={onAck} />) : <div className="empty">{empty}</div>}
+        {list.length ? list.map((s) => <Strip key={`${s.id}-${s.status}`} s={s} now={now} onAck={onAck} answers={answers} />) : <div className="empty">{empty}</div>}
       </div>
     </section>
   );
@@ -157,6 +200,7 @@ export default function App() {
   const [leftHidden, setLeftHidden] = useState(store.get('deck.leftHidden') === '1'); // left bay collapsed for focus
   const [view, setView] = useState(VIEW);
   const prev = useRef(null);
+  const chimed = useRef(0);
 
   const sessions = snap?.sessions || [];
   const b = useMemo(() => board(sessions), [snap]);
@@ -170,7 +214,7 @@ export default function App() {
       if (arrived.length) {
         const kind = arrived.some((s) => s.status === 'waiting') ? 'waiting' : 'done';
         setFlash({ kind, at: Date.now(), label: arrived.map((s) => s.project).join(' · ') });
-        if (sound) chime(kind);
+        if (sound) { chime(kind); chimed.current = Date.now(); }
       }
     }
     prev.current = cur;
@@ -180,6 +224,22 @@ export default function App() {
     const fresh = b.attention.filter((s) => now - s.attentionAt < COLD_MS).length;
     document.title = fresh ? `(${fresh}) Claude Deck` : 'Claude Deck';
   }, [b, now]);
+
+  // an open permission or question that nobody answers chimes again
+  useEffect(() => {
+    if (!sound || Date.now() - chimed.current < REMIND_MS || !sessions.some((s) => urgency(s, now) > 0)) return;
+    chimed.current = Date.now();
+    chime('waiting');
+  }, [now, sound]);
+  // wall screen: walk through the views
+  useEffect(() => {
+    if (!ROTATE || ROTATE_VIEWS.length < 2) return;
+    const t = setInterval(() => setView((v) => ROTATE_VIEWS[(ROTATE_VIEWS.indexOf(v) + 1) % ROTATE_VIEWS.length]), ROTATE);
+    return () => clearInterval(t);
+  }, []);
+  const hourNow = new Date(now0).getHours();
+  const night = Boolean(NIGHT) && (NIGHT[0] > NIGHT[1] ? hourNow >= NIGHT[0] || hourNow < NIGHT[1] : hourNow >= NIGHT[0] && hourNow < NIGHT[1])
+    && !sessions.some((s) => needsYou(s) && (s.status === 'waiting' || s.asks));
 
   const toggleSound = () => { const v = !sound; setSound(v); store.set('deck.sound', v ? '1' : '0'); if (v) chime('done'); };
   const toggleLeft = () => { const v = !leftHidden; setLeftHidden(v); store.set('deck.leftHidden', v ? '1' : '0'); };
@@ -199,7 +259,7 @@ export default function App() {
   }
 
   return (
-    <main className={`deck ${offline ? 'is-offline' : ''} ${STILL ? 'still' : ''}`}>
+    <main className={`deck ${offline ? 'is-offline' : ''} ${STILL ? 'still' : ''} ${night ? 'night' : ''}`}>
       <header className="top">
         <div className="brand"><span className="logo" aria-hidden />CLAUDE DECK</div>
         <div className="stats">
@@ -211,6 +271,7 @@ export default function App() {
           <span className="views">
             <button className={view === 'board' ? 'on' : ''} onClick={() => show('board')}>Board</button>
             <button className={view === 'netz' ? 'on' : ''} onClick={() => show('netz')}>Netz</button>
+            <button className={view === 'tag' ? 'on' : ''} onClick={() => show('tag')}>Tag</button>
           </span>
           <button className={`sound ${sound ? 'on' : ''}`} onClick={toggleSound} title="Ton bei fertig/Freigabe">{sound ? 'Ton an' : 'Ton aus'}</button>
           <span className={`conn ${offline ? 'off' : status}`}>{offline ? 'keine Verbindung' : status === 'live' ? 'live' : 'verbinde…'}</span>
@@ -220,12 +281,14 @@ export default function App() {
 
       {offline && <div className="offline-banner">Keine Verbindung zum Mac seit {clock(lastSeen)} — Anzeige ist eingefroren.</div>}
 
-      {view === 'netz' ? <Network sessions={sessions} now={now} minimal={MINIMAL} onFocus={focus} /> : (
+      {view === 'tag' ? <Day apiKey={KEY} now={now} usage={snap?.usage} /> : view === 'netz' ? (
+        <Network sessions={sessions} now={now} minimal={MINIMAL} onFocus={focus} onAnswer={answer} canAnswer={(s) => answerable(s, snap?.answers)} />
+      ) : (
         <>
         <div className={`bays ${leftHidden ? 'left-hidden' : ''}`}>
           {leftHidden
             ? <button className="bay-rail" onClick={toggleLeft} title="Antippen zum Einblenden"><span className="count">{b.attention.length}</span><span className="label">Braucht dich</span></button>
-            : <Bay title="Braucht dich" hint="neueste oben · Streifen antippen = erledigt" list={b.attention} now={now} empty="Nichts wartet auf dich." onToggle={toggleLeft} onAck={ack} />}
+            : <Bay title="Braucht dich" hint="neueste oben · Streifen antippen = erledigt" list={b.attention} now={now} empty="Nichts wartet auf dich." onToggle={toggleLeft} onAck={ack} answers={snap?.answers} />}
           <Bay title="In Arbeit" list={b.working} now={now} empty="Gerade arbeitet keine Session." />
         </div>
 

@@ -20,6 +20,7 @@ export default defineConfig({
         // React views (DOM, EventSource, AudioContext); their logic lives in web/src/lib.js
         'web/src/App.jsx',
         'web/src/Network.jsx',
+        'web/src/Day.jsx',
         // dev tool that plays fake sessions against a running server
         'scripts/simulate.mjs',
       ],

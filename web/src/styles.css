@@ -11,6 +11,7 @@
   --attn: #ffb020;      /* done: amber, like a strip pushed forward */
   --wait: #ff5a4f;      /* waiting for permission: red */
   --work: #5aa9ff;      /* working: blue */
+  --ask: #ff5fd2;       /* finished with a question to you: pink */
   --ok: #3ddc97;
   --p-main: #5aa9ff;
   --p-belege: #3ddc97;
@@ -232,6 +233,95 @@ code { font-family: var(--mono); background: var(--strip); padding: .1em .35em; 
 .net-jump-note { font-size: .72em; color: var(--wait); }
 .is-offline .net { filter: grayscale(.8); opacity: .6; }
 
+/* --- question, urgency, stall, marks, answers (board and net) --- */
+.strip.asks .status { background: var(--ask); color: #1a0016; }
+.strip.asks { border-color: var(--ask); --glow: var(--ask); }
+.strip.u1 { box-shadow: 0 0 0 1px var(--glow); }
+.strip.u2, .strip.u3 { animation: glow 1.2s ease-in-out infinite; }
+.strip.u3 { animation-duration: .7s; }
+.line.doing { color: var(--work); }
+.marks { display: flex; flex-wrap: wrap; gap: 4px; justify-content: flex-end; }
+.mark { font-family: var(--mono); font-size: .62em; font-weight: 700; padding: 1px 6px; border-radius: 4px; border: 1px solid var(--line); color: var(--muted); white-space: nowrap; }
+.mark.fail { color: var(--wait); border-color: var(--wait); }
+.mark.pending { color: var(--attn); border-color: color-mix(in srgb, var(--attn) 60%, var(--line)); }
+.mark.pass, .mark.merged { color: var(--ok); border-color: color-mix(in srgb, var(--ok) 50%, var(--line)); }
+.answer { display: flex; align-items: center; gap: 6px; margin-top: 2px; }
+.answer button, .net-jump.allow, .net-jump.deny { font-size: .72em; font-weight: 700; border-radius: 5px; padding: 3px 10px; cursor: pointer; background: transparent; }
+.answer .allow, .net-jump.allow { color: var(--ok); border: 1px solid var(--ok); }
+.answer .deny, .net-jump.deny { color: var(--wait); border: 1px solid var(--wait); }
+.answer-note { font-size: .7em; color: var(--wait); }
+.mini.asks .mini-when { color: var(--ask); }
+
+.link.asks { stroke: var(--ask); }
+.link.stalled { stroke: var(--dim); animation: none; }
+.link.sub { stroke: var(--work); stroke-width: 1; opacity: .6; }
+.net-agent.asks { --c: var(--ask); }
+.net-agent.asks .tag-sub { color: var(--ask); }
+.net-agent.asks .dot { animation: pulse 1.6s ease-out infinite; }
+.net-agent.stalled { --c: var(--dim); }
+.net-agent.stalled .dot { animation: none; border-style: dashed; }
+.net-agent.stalled .tag-sub { color: var(--attn); }
+.net-agent.u1 .dot { transform: scale(1.25); }
+.net-agent.u2 .dot { transform: scale(1.55); animation-duration: .8s; }
+.net-agent.u3 .dot { transform: scale(1.9); animation-duration: .5s; }
+.net-agent.u2 .tag, .net-agent.u3 .tag { border-color: var(--c); border-left-color: var(--band); }
+.tag-act { font-size: .85em; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.net-agent .marks { justify-content: flex-start; margin-top: 2px; }
+.net-agent .mark { font-size: .8em; }
+.net-sub { position: absolute; width: .6em; height: .6em; margin: -.3em 0 0 -.3em; border-radius: 50%; background: var(--work); box-shadow: 0 0 0 2px var(--bg); animation: blink 1.4s ease-in-out infinite; transition: left .6s, top .6s; }
+@keyframes blink { 50% { opacity: .35; } }
+.net-legend .asks::before { background: var(--ask); }
+.net-detail.asks .status { background: var(--ask); color: #1a0016; }
+.net-detail .warn { color: var(--attn); }
+.net-detail .marks { justify-content: flex-start; }
+.net-detail .mark { font-size: .68em; }
+.net-cmd { display: block; margin-top: 4px; white-space: pre-wrap; word-break: break-all; font-size: .92em; }
+
+/* --- day view --- */
+.day { flex: 1; display: flex; flex-direction: column; gap: 16px; min-width: 0; }
+.day-totals { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; }
+.day-total { background: var(--panel); border: 1px solid var(--line); border-radius: 12px; padding: 12px 16px; display: flex; flex-direction: column; gap: 2px; }
+.day-total b { font-family: var(--mono); font-size: 1.6em; }
+.day-total small { color: var(--muted); font-size: .72em; }
+.day-total.working b { color: var(--work); }
+.day-total.waiting b { color: var(--muted); }
+.day-total.waiting.much b { color: var(--wait); }
+.day-total.done b { color: var(--attn); }
+.day-chart { background: var(--panel); border: 1px solid var(--line); border-radius: 12px; padding: 12px 16px; display: flex; flex-direction: column; gap: 3px; }
+.day-axis, .day-row { display: grid; grid-template-columns: minmax(10em, 24%) minmax(0, 1fr); gap: 12px; align-items: center; }
+.day-axis { height: 1.4em; }
+.day-row.head { margin-top: 8px; }
+.day-label { display: flex; gap: 8px; align-items: baseline; min-width: 0; font-size: .72em; border-left: 3px solid var(--band); padding-left: 8px; }
+.day-project { font-family: var(--mono); font-weight: 800; text-transform: uppercase; white-space: nowrap; }
+.day-title { color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.day-track { position: relative; height: 1.1em; }
+.day-axis .day-track { height: 1.4em; }
+.day-track .tick { position: absolute; top: 0; font-family: var(--mono); font-size: .6em; color: var(--dim); border-left: 1px solid var(--line); padding-left: 4px; }
+.day-track .grid { position: absolute; top: 0; bottom: 0; border-left: 1px solid var(--line); opacity: .5; }
+.seg { position: absolute; top: 2px; bottom: 2px; border-radius: 2px; }
+.seg.working, .day-legend .working::before { background: var(--work); }
+.seg.waiting, .day-legend .waiting::before { background: var(--wait); }
+.seg.asks, .day-legend .asks::before { background: var(--ask); }
+.seg.done, .day-legend .done::before { background: color-mix(in srgb, var(--attn) 45%, var(--panel)); }
+.day-legend { display: flex; gap: 16px; margin-top: 10px; font-size: .62em; color: var(--muted); text-transform: uppercase; letter-spacing: .08em; }
+.day-legend span::before { content: ''; display: inline-block; width: 1.4em; height: .7em; border-radius: 2px; margin-right: 6px; }
+.day-usage { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 12px; }
+.day-usage-col { background: var(--panel); border: 1px solid var(--line); border-radius: 12px; padding: 12px 16px; display: flex; flex-direction: column; gap: 6px; }
+.day-usage h3 { margin: 0 0 4px; font-size: .7em; text-transform: uppercase; letter-spacing: .14em; color: var(--muted); font-weight: 600; }
+.day-profile { display: grid; grid-template-columns: 7em 1fr 1fr; gap: 10px; font-size: .78em; color: var(--muted); border-left: 3px solid var(--band); padding-left: 8px; }
+.day-profile b, .day-bar-n { font-family: var(--mono); color: var(--text); }
+.day-profile-name { color: var(--text); font-weight: 600; }
+.day-note { margin: 6px 0 0; font-size: .62em; color: var(--dim); line-height: 1.4; }
+.day-bar { display: grid; grid-template-columns: minmax(6em, 30%) minmax(0, 1fr) 5em; gap: 10px; align-items: center; font-size: .72em; }
+.day-bar-name { font-family: var(--mono); text-transform: uppercase; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.day-bar-track { height: .6em; background: var(--strip); border-radius: 3px; overflow: hidden; }
+.day-bar-track span { display: block; height: 100%; background: var(--work); border-radius: 3px; }
+.day-bar-n { text-align: right; }
+@media (max-width: 800px) { .day-totals, .day-usage { grid-template-columns: minmax(0, 1fr); } }
+
+/* --- wall screen at night: dim, unless a permission or question is open --- */
+.deck.night { filter: brightness(.35); transition: filter 2s; }
+
 /* --- full-screen flash on arrival --- */
 .flash { position: fixed; inset: 0; pointer-events: none; display: flex; align-items: flex-start; justify-content: center; animation: flash 4.2s ease-out forwards; z-index: 10; }
 .flash.done { --c: var(--attn); }
@@ -258,7 +348,7 @@ code { font-family: var(--mono); background: var(--strip); padding: .1em .35em; 
   .flash span { font-size: 1.4em; }
 }
 @media (prefers-reduced-motion: reduce) {
-  .strip, .strip.fresh, .strip.waiting, .flash, .link, .net-agent .dot { animation-duration: .01s !important; animation-iteration-count: 1 !important; }
+  .strip, .strip.fresh, .strip.waiting, .flash, .link, .net-agent .dot, .net-sub { animation-duration: .01s !important; animation-iteration-count: 1 !important; }
 }
 
 .still *, .still *::before, .still *::after { animation: none !important; transition: none !important; }

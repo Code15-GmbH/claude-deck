@@ -6,6 +6,9 @@
 //   GET  /api/stream   Server-Sent Events    (?key=<viewToken>)
 //   POST /api/ack      clear a strip from "Braucht dich" / put it back (?key=<viewToken>, {id, acked})
 //   POST /api/focus    bring a session's terminal to the front (?key=<viewToken>, {id}) — used by the Stream Deck plugin
+//   GET  /api/history  state changes since ?from=<ms> for the day view (?key=<viewToken>)
+//   POST /api/answer   answer a permission prompt (?key=<viewToken>&control=<controlToken>, {id, answer: allow|deny});
+//                      only with "allowAnswers": true in the config
 //   GET  /api/health   {ok:true}
 //   GET  /*            the React dashboard (web/dist)
 //
@@ -19,10 +22,14 @@ import path from 'node:path';
 import crypto from 'node:crypto';
 import { execFile, execFileSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
-import { loadOrCreateConfig, lanAddresses, STATE, DIR } from './config.mjs';
-import { applyEvent, acknowledge, prune } from './store.mjs';
+import { loadOrCreateConfig, lanAddresses, STATE, HISTORY, DIR } from './config.mjs';
+import { applyEvent, acknowledge, displayState, prune } from './store.mjs';
+import { createTranscripts, createSubagents } from './transcript.mjs';
+import { profileRoots, scanUsage } from './usage.mjs';
+import { makeGitState } from './git.mjs';
+import { createHistory } from './history.mjs';
 import { locateAll, ensureHelper } from './locate.mjs';
-import { focusSession } from './focus.mjs';
+import { answerSession, focusSession } from './focus.mjs';
 import os from 'node:os';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
@@ -54,6 +61,17 @@ export const makeGitBranch = (opts) => cachedGit(['branch', '--show-current'], (
 // checkout, so the network view can hang all their sessions on one project node.
 export const makeGitRepo = (opts) => cachedGit(['rev-parse', '--path-format=absolute', '--git-common-dir'],
   (out) => (path.basename(out) === '.git' ? path.basename(path.dirname(out)) : ''), opts);
+
+// Dialogs that look like a permission prompt but offer other choices: never answered from the deck.
+export const NOT_ANSWERABLE = new Set(['AskUserQuestion', 'ExitPlanMode']);
+
+/** Why a session's prompt cannot be answered from the deck, '' when it can. */
+export function answerBlock(s) {
+  if (!s) return 'unknown-session';
+  if (s.status !== 'waiting' || s.waitingKind !== 'permission') return 'not-a-permission-prompt';
+  if (s.tool?.state !== 'ask' || NOT_ANSWERABLE.has(s.tool.name)) return 'no-pending-tool';
+  return '';
+}
 
 export const alive = (pid) => { try { process.kill(pid, 0); return true; } catch (e) { return e.code === 'EPERM'; } };
 
@@ -88,9 +106,15 @@ export function createDeck({
   dir = DIR,
   dist = DIST,
   locate = locateAll,
+  historyPath = HISTORY,
   focus = focusSession,
+  answer = answerSession,
   gitBranch = makeGitBranch(),
   gitRepo = makeGitRepo(),
+  gitState = makeGitState(),
+  transcripts = createTranscripts(),
+  subagentsOf = createSubagents(),
+  roots = profileRoots(),
   isAlive = alive,
   saveDelay = 500,
   refreshDelay = 150,
@@ -100,7 +124,9 @@ export function createDeck({
   let sessions = {};
   try { sessions = JSON.parse(fs.readFileSync(statePath, 'utf8')).sessions || {}; } catch {}
   let currentDesktop = [];
+  let usage = { profiles: {}, projects: {} };
   let version = 0;
+  const history = createHistory({ file: historyPath, log });
   let saveTimer = null;
   function saveNow() {
     try {
@@ -113,11 +139,12 @@ export function createDeck({
     clearTimeout(saveTimer);
     saveTimer = setTimeout(saveNow, saveDelay);
   }
-  const snapshot = () => ({ version, now: Date.now(), currentDesktop, sessions: Object.values(sessions) });
+  const snapshot = () => ({ version, now: Date.now(), currentDesktop, usage, answers: Boolean(cfg.allowAnswers), sessions: Object.values(sessions) });
 
   const clients = new Set();
   function changed() {
     version += 1;
+    for (const s of Object.values(sessions)) history.record(s, displayState(s));
     save();
     const data = `event: state\ndata: ${JSON.stringify(snapshot())}\n\n`;
     for (const res of clients) res.write(data);
@@ -142,6 +169,23 @@ export function createDeck({
         if (branch !== s.branch) { s.branch = branch; dirty = true; }
         const repo = s.cwd ? await gitRepo(s.cwd) : '';
         if (repo !== (s.repo || '')) { s.repo = repo; dirty = true; }
+        // what the hooks do not say: tool, context size, question, interrupt, subagents, checkout
+        const t = s.transcript ? await transcripts.read(s.transcript) : null;
+        const facts = {};
+        // the checkout is looked up beside the refresh: asking GitHub for a pull request takes a second
+        if (s.cwd) gitState(s.cwd, branch).then((git) => {
+          if (sessions[s.id] === s && JSON.stringify(git) !== JSON.stringify(s.git ?? null)) { s.git = git; changed(); }
+        }, () => {});
+        if (t) {
+          const sub = await subagentsOf(s.transcript);
+          Object.assign(facts, { activityAt: Math.max(t.activityAt, sub.activityAt), context: t.context, model: t.model, tool: t.tool, subagents: sub.list });
+          if (s.status === 'done') facts.asks = t.asks;
+          // stopped with Esc: no Stop hook fires, the transcript is the only witness
+          if (s.status === 'working' && t.interruptedAt > (s.turnStartedAt || 0)) { s.status = 'idle'; s.interrupted = true; dirty = true; }
+        }
+        for (const [key, value] of Object.entries(facts)) {
+          if (JSON.stringify(value) !== JSON.stringify(s[key])) { s[key] = value; dirty = true; }
+        }
       }
       const still = live.filter((s) => s.status !== 'ended');
       const { locations, currentDesktop: cur } = await locate(still);
@@ -154,6 +198,18 @@ export function createDeck({
     } catch (e) {
       log.error('refresh failed:', e.message);
     } finally { refreshing = false; }
+  }
+  // token use per profile and project; reads every transcript of the day, so it runs rarely
+  let counting = false;
+  async function count() {
+    if (counting) return;
+    counting = true;
+    try {
+      const next = await scanUsage({ roots, transcripts, projectOf: async (cwd) => (cwd && await gitRepo(cwd)) || path.basename(cwd || '') });
+      if (JSON.stringify(next) !== JSON.stringify(usage)) { usage = next; changed(); }
+    } catch (e) {
+      log.error('usage failed:', e.message);
+    } finally { counting = false; }
   }
   let refreshSoon = null;
   const scheduleRefresh = () => { clearTimeout(refreshSoon); refreshSoon = setTimeout(refresh, refreshDelay); };
@@ -188,6 +244,18 @@ export function createDeck({
           if (acknowledge(sessions, id, acked !== false)) changed();
           return send(res, 204, '');
         }
+        if (p === '/api/history') return send(res, 200, history.since(Number(url.searchParams.get('from')) || 0));
+        if (p === '/api/answer' && req.method === 'POST') {
+          if (!cfg.allowAnswers || !cfg.controlToken) return send(res, 403, { ok: false, reason: 'answers-off' });
+          if (!safeEqual(url.searchParams.get('control') || req.headers['x-deck-control'], cfg.controlToken)) return send(res, 403, { ok: false, reason: 'no-control-token' });
+          const { id, answer: what } = JSON.parse(await readBody(req));
+          const s = sessions[id];
+          const block = answerBlock(s);
+          if (block) return send(res, 409, { ok: false, reason: block });
+          const result = await answer(s, what);
+          scheduleRefresh();
+          return send(res, result.ok ? 200 : 409, result);
+        }
         if (p === '/api/focus' && req.method === 'POST') {
           const { id } = JSON.parse(await readBody(req));
           const s = sessions[id];
@@ -214,6 +282,7 @@ export function createDeck({
   function startTimers() {
     timers.push(setInterval(() => { for (const res of clients) res.write('event: ping\ndata: {}\n\n'); }, 20e3));
     timers.push(setInterval(refresh, 10e3));
+    timers.push(setInterval(count, 60e3));
   }
   function close() {
     for (const t of timers) clearInterval(t);
@@ -225,7 +294,7 @@ export function createDeck({
     return closed;
   }
 
-  return { server, refresh, snapshot, saveNow, startTimers, close, clients, get sessions() { return sessions; } };
+  return { server, refresh, count, snapshot, saveNow, startTimers, close, clients, get sessions() { return sessions; } };
 }
 
 const isMain = () => { try { return fs.realpathSync(process.argv[1]) === fs.realpathSync(fileURLToPath(import.meta.url)); } catch { return false; } };
@@ -247,5 +316,6 @@ if (isMain()) {
     console.log('Dashboard:\n  ' + urls(cfg, PORT).join('\n  '));
     if (await ensureHelper()) console.log('Desktop detection: on'); else console.log('Desktop detection: off (swiftc missing)');
     deck.refresh();
+    deck.count();
   });
 }

@@ -3,7 +3,7 @@ import { beforeEach, test, vi } from 'vitest';
 
 const cp = vi.hoisted(() => ({ execFile: vi.fn() }));
 vi.mock('node:child_process', () => cp);
-const { focusSession } = await import('../server/focus.mjs');
+const { answerSession, focusSession } = await import('../server/focus.mjs');
 
 /** Next osascript call answers with (err, stdout, stderr). */
 const answer = (err, stdout = '', stderr = '') => cp.execFile.mockImplementationOnce((cmd, args, opts, cb) => cb(err, stdout, stderr));
@@ -57,4 +57,28 @@ test('no terminal info', async () => {
   assert.deepEqual(await focusSession({ term: { program: 'tmux' } }), { ok: false, reason: 'no-terminal-info' });
   assert.deepEqual(await focusSession({}), { ok: false, reason: 'no-terminal-info' });
   assert.equal(cp.execFile.mock.calls.length, 0);
+});
+
+test('answerSession types the answer into the iTerm2 session', async () => {
+  const s = { term: { itermSession: 'U' } };
+  assert.deepEqual(await answerSession(null, 'allow'), { ok: false, reason: 'no-iterm-session' });
+  assert.deepEqual(await answerSession({ term: {} }, 'allow'), { ok: false, reason: 'no-iterm-session' });
+  assert.deepEqual(await answerSession(s, 'maybe'), { ok: false, reason: 'bad-answer' });
+  assert.equal(cp.execFile.mock.calls.length, 0);
+  answer(null, 'ok\n');
+  assert.deepEqual(await answerSession(s, 'allow'), { ok: true, reason: 'allow' });
+  const [, args] = cp.execFile.mock.calls[0];
+  assert.match(args[1], /write text "1" newline NO/);
+  assert.match(args[1], /character id 27/);
+  assert.deepEqual(args.slice(2), ['U', 'allow']);
+  answer(null, 'ok');
+  assert.deepEqual(await answerSession(s, 'deny'), { ok: true, reason: 'deny' });
+  answer(null, 'not-found');
+  assert.deepEqual(await answerSession(s, 'deny'), { ok: false, reason: 'tab-closed' });
+  answer(null, 'not-running');
+  assert.deepEqual(await answerSession(s, 'deny'), { ok: false, reason: 'iterm-not-running' });
+  answer(new Error('boom'));
+  assert.deepEqual(await answerSession(s, 'deny'), { ok: false, reason: 'boom' });
+  answer(null, 'odd');
+  assert.deepEqual(await answerSession(s, 'deny'), { ok: false, reason: 'osascript-failed' });
 });

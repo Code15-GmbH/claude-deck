@@ -22,7 +22,7 @@ Nothing leaves the machine: hooks post to `127.0.0.1`, the dashboard is served i
 
 | Path | Purpose |
 |---|---|
-| `server/` | zero-dependency Node server: receives hook events, keeps `~/.claude-deck/state.json`, locates iTerm2 sessions (AppleScript plus a small Swift helper for Mission Control desktops), focuses a session on request |
+| `server/` | zero-dependency Node server: receives hook events, keeps `~/.claude-deck/state.json`, reads the session transcripts (current tool, context size, subagents, token use), the checkout (`git`, `gh`) and a history of the day, locates iTerm2 sessions (AppleScript plus a small Swift helper for Mission Control desktops), focuses a session on request |
 | `hook/` | the Claude Code hook: reads the event from stdin, adds profile, pid and terminal ids, posts it to the server, never blocks Claude |
 | `scripts/install-hooks.mjs` | adds or removes the hook in every Claude profile's `settings.json` |
 | `plugin/` | the Stream Deck plugin (`de.code15.claude-sessions`): sources, manifest, icons, profile generator |
@@ -70,7 +70,7 @@ Then select the profile "Claude Sessions" in the Stream Deck app. For another de
 
 | Key | Shows | On press |
 |---|---|---|
-| **Session** (place as many as you like) | Status, project name, profile badge, time since the last event. Session keys fill in reading order: red (permission), blue (working), green (finished), grey (idle). Within a colour the oldest comes first, so new sessions append at the end and the leftmost green key is the one that has waited longest. | Jumps to the session. A green key is checked off by the press and turns grey; hold it for 0.6 s to check it off without jumping. |
+| **Session** (place as many as you like; hold a red key for 0.6 s to allow its permission prompt, see [Answering permission prompts](#answering-permission-prompts)) | Status, project name, profile badge, time since the last event. Session keys fill in reading order: red (permission), blue (working), green (finished), grey (idle). Within a colour the oldest comes first, so new sessions append at the end and the leftmost green key is the one that has waited longest. | Jumps to the session. A green key is checked off by the press and turns grey; hold it for 0.6 s to check it off without jumping. |
 | **Next** | How many sessions wait for you, in the colour of the next target (red while a permission is open, green while finished sessions wait) | Jumps to the oldest permission prompt, else the oldest finished session |
 | **Overview** | Counters per status | Opens the dashboard in the browser |
 | **Profile filter** | Current profile or "alle" | Cycles through the profiles |
@@ -99,16 +99,55 @@ Key labels and the dashboard are in German for now.
 
 ## Dashboard
 
-Open `http://<mac>.local:4777/?key=<viewToken>` on a tablet (`npm run urls` prints the links). The device remembers the key. URL options: `minimal=1` hides prompts and results, `sound=1` chimes on finished and permission, `still=1` disables animations.
+Open `http://<mac>.local:4777/?key=<viewToken>` on a tablet (`npm run urls` prints the links). The device remembers the key. The switch in the top bar changes between three views:
 
-The switch **Board / Netz** in the top bar changes between the board and the network view (`view=netz` opens it directly): the hub in the middle, one node per project, and each open session on its project, coloured by status. Working sessions pulse and their lines move. Sessions in a worktree or a subfolder hang on their repository. A click on a session shows its task, result and location and can jump to its terminal. Mouse wheel or pinch zooms towards the pointer, dragging moves the net, and the percentage at the top right goes back to 100 %. For a Raspberry Pi wall screen:
+- **Board**: what needs you on the left, what is working on the right, the rest below. A working strip says what the session is on ("Shell: Run tests"), a permission strip says which call waits.
+- **Netz**: the hub in the middle, one node per project, each open session on its project, its running subagents as small dots beside it. Sessions in a worktree or a subfolder hang on their repository. A click on a session shows task, result, current tool, subagents, context size and checkout, and can jump to its terminal. Mouse wheel or pinch zooms towards the pointer, dragging moves the net, the percentage at the top right goes back to 100 %.
+- **Tag**: the day as a timeline per session, how long agents worked, how long permissions and questions waited for you, and the token use per profile (last 5 hours, today) and per project. The timeline starts when the server first ran with this feature; the token count is the Mac's own sum (input, cache writes, output), not the share of a subscription limit.
+
+What the colours mean, in every view:
+
+| State | Colour | Meaning |
+|---|---|---|
+| Freigabe | red | a permission prompt is open |
+| Frage | pink | the turn is finished and its answer ends with a question to you |
+| Arbeitet | blue | working; grey and "still seit …" when the transcript has been silent for more than 10 minutes |
+| Fertig | amber | finished, not picked up yet |
+| Bereit | grey | idle, checked off, or stopped with Esc |
+
+A permission or question that stays open gets louder: after 2, 10 and 30 minutes the node grows and pulses faster, and with sound on it chimes again every 5 minutes. A session shows "Kontext 85 %" from 80 % on, and the pull request of its branch with the state of its checks.
+
+URL options:
+
+| Option | Effect |
+|---|---|
+| `view=board\|netz\|tag` | opens that view |
+| `rotate=30` | wall screen: changes the view every 30 s; `views=board,netz,tag` picks which (default `board,netz`) |
+| `night=22-7` | wall screen: dims between 22 and 7 o'clock, unless a permission or question is open |
+| `minimal=1` | hides prompts, results and commands |
+| `sound=1` | chimes on finished and permission |
+| `still=1` | disables animations |
+| `control=<controlToken>` | shows Erlauben/Ablehnen, see below |
+
+For a Raspberry Pi wall screen (Raspberry Pi OS with desktop), run this on the Pi as the desktop user. The server hands the script out itself; it installs Chromium if needed, opens the link full screen at every login, waits until the Mac answers, turns on autologin and turns off screen blanking:
 
 ```sh
-chromium-browser --kiosk --noerrdialogs --disable-infobars --autoplay-policy=no-user-gesture-required \
-  "http://<mac>.local:4777/?key=<viewToken>&sound=1"
+curl -fsSL http://<mac>.local:4777/pi-kiosk.sh | bash -s -- "http://<mac>.local:4777/?key=<viewToken>&rotate=30&night=22-7"
+sudo reboot
 ```
 
+The script is `web/public/pi-kiosk.sh`; run it again with another link to change what the screen shows.
+
 The first access from another device may trigger the macOS firewall prompt for `node`.
+
+## Answering permission prompts
+
+Off by default. With `"allowAnswers": true` in `~/.claude-deck/config.json` (then restart the server) a permission prompt can be answered without going to the terminal:
+
+- Stream Deck: hold the red key for 0.6 s to allow. A tap still jumps to the session.
+- Dashboard: open it once with `&control=<controlToken>` (the token is in the config file and is never part of the links the server prints). Permission strips and the session panel then show **Erlauben** and **Ablehnen**.
+
+The server types the answer into the session's iTerm2 tab ("1" for yes, Escape for no). It only does so for a permission prompt whose pending tool call it found in the transcript, and never for plan approvals or questions with their own choices. Anyone who has both tokens can approve commands on this Mac: give the control token only to devices you would hand your keyboard to.
 
 ## Server API
 
@@ -121,9 +160,13 @@ All calls except `/api/event` take the view token as `?key=` or as a bearer toke
 | `GET /api/stream` | Server-Sent Events, full state on every change |
 | `POST /api/ack` `{id, acked}` | mark a finished or waiting session as seen, or put it back |
 | `POST /api/focus` `{id}` | bring the session's terminal to the front, answers `{ok, reason}` |
+| `GET /api/history?from=<ms>` | state changes since then, plus the state each session was in at that time |
+| `POST /api/answer?control=<controlToken>` `{id, answer}` | answer a permission prompt with `allow` or `deny`; 403 unless `allowAnswers` is on |
 | `GET /api/health` | `{ok: true}` |
 
-Session status: `idle`, `working`, `waiting` (permission prompt), `done`, `ended`. Ended sessions disappear after 12 hours, silent ones after 3 days. A session whose claude process is gone counts as ended; a waiting session whose transcript moves on goes back to working.
+Session status: `idle`, `working`, `waiting` (permission prompt), `done`, `ended`. Ended sessions disappear after 12 hours, silent ones after 3 days. A session whose claude process is gone counts as ended; a waiting session whose transcript moves on goes back to working; a working session whose transcript ends with an interrupt goes back to idle.
+
+Beside the hook events the server reads each session's transcript every 10 seconds (the tool it is on, context size, whether the last answer ends with a question, subagents), asks `git` for the checkout and `gh` for the pull request of the branch (cached for two minutes, skipped when `gh` is missing), and appends every state change to `~/.claude-deck/history.jsonl` (kept for 14 days). The transcript format is not a documented interface of Claude Code: after an update of Claude Code these extras may go missing, the hook-based states keep working.
 
 Environment: `CLAUDE_DECK_HOME` (data folder, default `~/.claude-deck`), `CLAUDE_DECK_PORT`, `CLAUDE_DECK_HOST`; for the hook `CLAUDE_DECK_URL` and `CLAUDE_DECK_TOKEN` to post to another server, `CLAUDE_DECK_DRY_RUN=1` to print the event instead.
 
@@ -146,7 +189,8 @@ Plugin logs: `plugin/de.code15.claude-sessions.sdPlugin/logs/`. Server log when 
 
 - Desktop detection uses the private SkyLight API (the same one yabai reads from). It may stop working after a macOS update; everything else keeps working, only the desktop name is missing.
 - When the iTerm2 window sits on another desktop, the jump depends on the macOS setting above. Occasionally macOS lands in the right Space only on the second press.
-- "Working" stays on when a response is cancelled with Esc, because no Stop hook fires then. The age counter on the key makes that visible.
+- How much of a subscription limit is used cannot be read locally; the day view shows the Mac's own token count instead.
+- The context percentage needs the window size, which only the Stop hook of newer Claude Code versions reports. Until then it is shown only for sessions above 200k tokens (which must be 1M windows).
 
 ## License
 

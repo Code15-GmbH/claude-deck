@@ -80,6 +80,11 @@ test('buildEvent maps every hook event', () => {
   assert.equal(prompt.prompt.length, 400);
   const stop = H.buildEvent({ ...base, hook_event_name: 'Stop', last_assistant_message: 'fertig' }, opts);
   assert.equal(stop.lastMessage, 'fertig');
+  assert.equal(stop.asks, false);
+  assert.equal('contextWindow' in stop, false);
+  const asking = H.buildEvent({ ...base, hook_event_name: 'Stop', last_assistant_message: `${'x'.repeat(500)}\nSoll ich pushen?`, context_window: { context_window_size: 1000000 } }, opts);
+  assert.equal(asking.asks, true); // found in the full text, the clipped one has lost its end
+  assert.equal(asking.contextWindow, 1000000);
   const note = H.buildEvent({ ...base, hook_event_name: 'Notification', notification_type: 'permission_prompt', message: 'm' }, opts);
   assert.equal(note.notificationType, 'permission_prompt');
   assert.equal(note.message, 'm');

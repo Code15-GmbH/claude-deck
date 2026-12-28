@@ -4,7 +4,7 @@
 //   idle     session is open, nothing asked yet (or after /clear)
 //   working  a prompt was submitted, Claude is on it
 //   waiting  Claude needs a decision (permission prompt)
-//   done     turn finished -> needs your attention
+//   done     turn finished -> needs your attention (asks: its answer ends with a question)
 //   ended    session closed (SessionEnd, or the claude process is gone)
 //
 // ackedAt: you cleared a done/waiting strip from the attention bay by hand. The status stays
@@ -18,6 +18,8 @@ const clip = (s, n) => {
 
 const ENDED_TTL_MS = 12 * 3600e3; // ended strips disappear after 12 h
 const STALE_TTL_MS = 3 * 86400e3; // anything silent for 3 days disappears
+
+const MACHINE_PROMPT = /^\s*<(task-notification|agent-message|system-reminder|local-command)/;
 
 function isDecision(ev) {
   const type = ev.notificationType || '';
@@ -38,6 +40,8 @@ export function newSession(ev) {
     prompt: '',
     lastMessage: '',
     waitingReason: '',
+    waitingKind: '',
+    asks: false,
     turns: 0,
     startedAt: ev.ts,
     updatedAt: ev.ts,
@@ -78,10 +82,14 @@ export function applyEvent(sessions, ev) {
       break;
     case 'UserPromptSubmit':
       s.status = 'working';
-      if (ev.prompt) s.prompt = clip(ev.prompt, 400);
+      // a turn started by the harness (a finished subagent or background task) keeps the user's task on display
+      if (ev.prompt && !(MACHINE_PROMPT.test(ev.prompt) && s.prompt)) s.prompt = clip(ev.prompt, 400);
       s.turnStartedAt = ts;
       s.turns += 1;
       s.waitingReason = '';
+      s.waitingKind = '';
+      s.asks = false;
+      s.interrupted = false;
       s.ackedAt = null;
       s.endedAt = null;
       break;
@@ -93,12 +101,16 @@ export function applyEvent(sessions, ev) {
       s.waitingReason = '';
       if (ev.lastMessage) s.lastMessage = clip(ev.lastMessage, 400);
       if (ev.prompt && !s.prompt) s.prompt = clip(ev.prompt, 400);
+      s.asks = Boolean(ev.asks);
+      if (ev.contextWindow) s.contextWindow = Number(ev.contextWindow) || 0;
       break;
     case 'Notification':
       s.status = 'waiting';
       s.attentionAt = ts;
       s.ackedAt = null;
       s.waitingReason = clip(ev.message, 160);
+      // only a permission prompt can be answered from the deck; other dialogs have their own choices
+      s.waitingKind = (ev.notificationType || '') === 'permission_prompt' || (!ev.notificationType && /permission/i.test(ev.message || '')) ? 'permission' : 'dialog';
       break;
     case 'SessionEnd':
       s.status = 'ended';
@@ -108,6 +120,15 @@ export function applyEvent(sessions, ev) {
       return false;
   }
   return true;
+}
+
+/**
+ * The state a session is shown in: its status, except that a finished turn is "asks" when its
+ * answer ends with a question, and idle again once it was checked off.
+ */
+export function displayState(s) {
+  if (s.status === 'done') return s.ackedAt ? 'idle' : s.asks ? 'asks' : 'done';
+  return s.status;
 }
 
 export const needsYou = (s) => (s.status === 'done' || s.status === 'waiting') && !s.ackedAt;

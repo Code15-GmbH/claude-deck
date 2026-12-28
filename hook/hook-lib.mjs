@@ -8,6 +8,12 @@ import { execFileSync } from 'node:child_process';
 export const deckDir = (env = process.env) => env.CLAUDE_DECK_HOME || path.join(os.homedir(), '.claude-deck');
 export const clip = (s, n) => { s = String(s ?? '').replace(/\s+/g, ' ').trim(); return s.length > n ? s.slice(0, n - 1) + '…' : s; };
 
+/** True when the last line of an answer is a question (same rule as server/transcript.mjs). */
+export function endsWithQuestion(text) {
+  const last = String(text || '').trim().split('\n').pop().replace(/[\s*_`>)\]"'»“”]+$/g, '');
+  return last.endsWith('?');
+}
+
 export function logError(msg, dir = deckDir()) {
   try {
     const f = path.join(dir, 'hook-errors.log');
@@ -86,7 +92,11 @@ export function buildEvent(input, { proc = { pid: null, tty: '' }, env = process
     title: event === 'UserPromptSubmit' || event === 'Stop' || event === 'SessionStart' ? aiTitle(input.transcript_path) : '',
   };
   if (event === 'UserPromptSubmit') ev.prompt = clip(input.prompt, 400);
-  if (event === 'Stop') ev.lastMessage = clip(input.last_assistant_message, 400);
+  if (event === 'Stop') {
+    ev.lastMessage = clip(input.last_assistant_message, 400);
+    ev.asks = endsWithQuestion(input.last_assistant_message); // the clipped text has lost its end
+    if (input.context_window?.context_window_size) ev.contextWindow = input.context_window.context_window_size;
+  }
   if (event === 'Notification') { ev.notificationType = input.notification_type || ''; ev.message = clip(input.message, 200); }
   if (event === 'SessionStart') ev.source = input.source || '';
   if (event === 'SessionEnd') ev.reason = input.reason || '';

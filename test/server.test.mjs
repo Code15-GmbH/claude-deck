@@ -4,7 +4,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, test, vi } from 'vitest';
-import { alive, createDeck, makeGitBranch, makeGitRepo, MIME, readBody, safeEqual, urls, viewKey } from '../server/server.mjs';
+import { alive, answerBlock, createDeck, makeGitBranch, makeGitRepo, MIME, readBody, safeEqual, urls, viewKey } from '../server/server.mjs';
 
 const cfg = { ingestToken: 'in-token', viewToken: 'view-token' };
 let tmp, deck, base;
@@ -21,6 +21,12 @@ async function start(opts = {}) {
     focus: vi.fn(async () => ({ ok: true, reason: 'iterm' })),
     gitBranch: vi.fn(async () => 'main'),
     gitRepo: vi.fn(async () => 'proj'),
+    gitState: vi.fn(async () => null),
+    transcripts: { read: vi.fn(async () => null), usage: vi.fn(async () => null) },
+    subagentsOf: vi.fn(async () => ({ list: [], activityAt: 0 })),
+    roots: [],
+    historyPath: path.join(tmp, 'history.jsonl'),
+    answer: vi.fn(async (s, what) => ({ ok: true, reason: what })),
     isAlive: () => true,
     saveDelay: 0,
     refreshDelay: 0,
@@ -275,7 +281,7 @@ test('refresh runs once at a time and logs failures', async () => {
 test('timers: ping every 20 s, refresh every 10 s; close stops them and ends streams', async () => {
   vi.useFakeTimers();
   const locate = vi.fn(async () => ({ locations: new Map(), currentDesktop: [] }));
-  const d = createDeck({ cfg, statePath: path.join(tmp, 's.json'), dir: tmp, locate, log: quietLog() });
+  const d = createDeck({ cfg, statePath: path.join(tmp, 's.json'), dir: tmp, locate, log: quietLog(), roots: [], historyPath: path.join(tmp, 'h.jsonl') });
   const client = { write: vi.fn(), end: vi.fn() };
   d.clients.add(client);
   d.startTimers();
@@ -286,4 +292,146 @@ test('timers: ping every 20 s, refresh every 10 s; close stops them and ends str
   assert.equal(client.end.mock.calls.length, 1);
   await vi.advanceTimersByTimeAsync(30_000);
   assert.equal(locate.mock.calls.length, 2);
+});
+
+const facts = (over = {}) => ({ activityAt: 5, context: 1234, model: 'm', asks: true, interruptedAt: 0, tool: { name: 'Bash', label: 'Run tests', detail: 'npm test', state: 'ask' }, ...over });
+
+test('refresh adds what the transcript and the checkout say', async () => {
+  const read = vi.fn(async () => facts());
+  const git = { dirty: 2, ahead: 0, behind: 0, pr: null };
+  await start({
+    transcripts: { read, usage: vi.fn(async () => null) },
+    subagentsOf: vi.fn(async () => ({ list: [{ id: 'x', type: 'Explore', description: 'd' }], activityAt: 9 })),
+    gitState: vi.fn(async () => git),
+  });
+  await event(ev('UserPromptSubmit', { prompt: 'x', transcript: '/t/s1.jsonl' }));
+  await tick();
+  let s = deck.sessions.s1;
+  assert.equal(s.activityAt, 9); // the subagent wrote last
+  assert.equal(s.context, 1234);
+  assert.equal(s.tool.label, 'Run tests');
+  assert.deepEqual(s.subagents, [{ id: 'x', type: 'Explore', description: 'd' }]);
+  assert.deepEqual(s.git, git);
+  assert.equal(s.asks, false); // a question only counts once the turn is finished
+  await event(ev('Stop', { transcript: '/t/s1.jsonl' }));
+  await tick();
+  assert.equal(deck.sessions.s1.asks, true);
+  const v = deck.snapshot().version;
+  await deck.refresh();
+  await tick();
+  assert.equal(deck.snapshot().version, v); // nothing new, nothing sent
+});
+
+test('a turn stopped with Esc goes back to idle, but not a turn that started after the interrupt', async () => {
+  const t0 = Date.now();
+  let t = facts({ interruptedAt: 0 });
+  await start({ transcripts: { read: vi.fn(async () => t), usage: vi.fn(async () => null) } });
+  await event(ev('UserPromptSubmit', { prompt: 'x', transcript: '/t/s1.jsonl', ts: t0 - 2000 }));
+  await tick();
+  assert.equal(deck.sessions.s1.status, 'working');
+  t = facts({ interruptedAt: t0 - 1000 });
+  await deck.refresh();
+  assert.equal(deck.sessions.s1.status, 'idle');
+  assert.equal(deck.sessions.s1.interrupted, true);
+  await event(ev('UserPromptSubmit', { prompt: 'weiter', transcript: '/t/s1.jsonl', ts: t0 })); // the transcript still ends with the old interrupt
+  await tick();
+  assert.equal(deck.sessions.s1.status, 'working');
+  assert.equal(deck.sessions.s1.interrupted, false);
+});
+
+test('a failing checkout lookup and a session that vanished meanwhile are ignored', async () => {
+  let release;
+  const gitState = vi.fn().mockRejectedValueOnce(new Error('git broke')).mockImplementation(() => new Promise((r) => { release = r; }));
+  await start({ gitState });
+  await event(ev('UserPromptSubmit', { prompt: 'x' }));
+  await tick();
+  assert.equal(deck.sessions.s1.git, undefined);
+  await deck.refresh();
+  delete deck.sessions.s1;
+  release({ dirty: 1 });
+  await tick();
+  assert.equal(Object.keys(deck.sessions).length, 0);
+});
+
+test('history: state changes are recorded and served', async () => {
+  await start();
+  await event(ev('UserPromptSubmit', { prompt: 'x' }));
+  await event(ev('Stop', { asks: true }));
+  assert.equal((await fetch(base + '/api/history')).status, 401);
+  const h = await (await fetch(base + '/api/history?from=0&key=view-token')).json();
+  assert.deepEqual(h.events.map((e) => e.state), ['working', 'asks']);
+  assert.equal(h.events[0].project, 'proj');
+  assert.equal((await (await fetch(base + '/api/history?key=view-token')).json()).from, 0);
+});
+
+test('answerBlock: only a permission prompt with a known pending tool can be answered', () => {
+  const ok = { status: 'waiting', waitingKind: 'permission', tool: { name: 'Bash', state: 'ask' } };
+  assert.equal(answerBlock(ok), '');
+  assert.equal(answerBlock(null), 'unknown-session');
+  assert.equal(answerBlock({ ...ok, status: 'working' }), 'not-a-permission-prompt');
+  assert.equal(answerBlock({ ...ok, waitingKind: 'dialog' }), 'not-a-permission-prompt');
+  assert.equal(answerBlock({ ...ok, tool: null }), 'no-pending-tool');
+  assert.equal(answerBlock({ ...ok, tool: { name: 'Bash', state: 'run' } }), 'no-pending-tool');
+  assert.equal(answerBlock({ ...ok, tool: { name: 'ExitPlanMode', state: 'ask' } }), 'no-pending-tool');
+  assert.equal(answerBlock({ ...ok, tool: { name: 'AskUserQuestion', state: 'ask' } }), 'no-pending-tool');
+});
+
+test('answers are off by default and need the control token', async () => {
+  const answer = vi.fn(async (s, what) => ({ ok: what === 'allow', reason: what }));
+  const read = vi.fn(async () => facts());
+  await start({ answer, transcripts: { read, usage: vi.fn(async () => null) } });
+  const call = (q, body) => post(`/api/answer?key=view-token${q}`, body);
+  await event(ev('UserPromptSubmit', { prompt: 'x', transcript: '/t/s1.jsonl' }));
+  await event(ev('Notification', { notificationType: 'permission_prompt', message: 'm', transcript: '/t/s1.jsonl' }));
+  await tick();
+  assert.equal(deck.snapshot().answers, false);
+  let res = await call('&control=ctl', { id: 's1', answer: 'allow' });
+  assert.equal(res.status, 403);
+  assert.deepEqual(await res.json(), { ok: false, reason: 'answers-off' });
+
+  cfg.allowAnswers = true;
+  assert.equal((await call('&control=ctl', { id: 's1', answer: 'allow' })).status, 403); // no control token configured
+  cfg.controlToken = 'ctl';
+  try {
+    assert.equal(deck.snapshot().answers, true);
+    res = await call('', { id: 's1', answer: 'allow' });
+    assert.deepEqual([res.status, (await res.json()).reason], [403, 'no-control-token']);
+    assert.equal((await call('&control=view-token', { id: 's1', answer: 'allow' })).status, 403);
+    assert.equal((await post('/api/answer?control=ctl', { id: 's1', answer: 'allow' })).status, 401); // the view key is needed as well
+    res = await call('&control=ctl', { id: 'nope', answer: 'allow' });
+    assert.deepEqual([res.status, (await res.json()).reason], [409, 'unknown-session']);
+    assert.equal(answer.mock.calls.length, 0);
+
+    res = await call('&control=ctl', { id: 's1', answer: 'allow' });
+    assert.deepEqual([res.status, await res.json()], [200, { ok: true, reason: 'allow' }]);
+    assert.equal(answer.mock.calls[0][0].id, 's1');
+    res = await post('/api/answer?key=view-token', { id: 's1', answer: 'deny' }, { 'X-Deck-Control': 'ctl' }); // header instead of query
+    assert.equal(res.status, 409);
+
+    await event(ev('UserPromptSubmit', { prompt: 'y', transcript: '/t/s1.jsonl' })); // no longer waiting
+    res = await call('&control=ctl', { id: 's1', answer: 'allow' });
+    assert.deepEqual([res.status, (await res.json()).reason], [409, 'not-a-permission-prompt']);
+  } finally { delete cfg.allowAnswers; delete cfg.controlToken; }
+});
+
+test('count: token use lands in the snapshot once, errors are logged', async () => {
+  const dir = path.join(tmp, 'projects');
+  fs.mkdirSync(path.join(dir, 'p'), { recursive: true });
+  fs.writeFileSync(path.join(dir, 'p', 's.jsonl'), '');
+  const buckets = new Map([[Date.now(), 42]]);
+  const usage = vi.fn(async () => ({ cwd: '/code/app', buckets }));
+  const log = quietLog();
+  const gitRepo = vi.fn(async (cwd) => (cwd === '/code/app' ? 'app-repo' : ''));
+  await start({ roots: [{ profile: 'main', dir }], transcripts: { read: vi.fn(async () => null), usage }, gitRepo, log });
+  await deck.count();
+  assert.deepEqual(deck.snapshot().usage, { profiles: { main: { h5: 42, day: 42 } }, projects: { 'app-repo': 42 } });
+  const v = deck.snapshot().version;
+  await Promise.all([deck.count(), deck.count()]); // the second call sees the first one running
+  assert.equal(deck.snapshot().version, v);
+  usage.mockResolvedValue({ cwd: '', buckets });
+  await deck.count();
+  assert.deepEqual(deck.snapshot().usage.projects, { '?': 42 });
+  usage.mockRejectedValueOnce(new Error('disk'));
+  await deck.count();
+  assert.match(log.error.mock.calls[0][0], /usage failed/);
 });

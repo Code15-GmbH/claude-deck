@@ -8,7 +8,7 @@ import * as M from './model.js';
 import * as R from './render.js';
 
 const UUID = 'de.code15.claude-sessions';
-const LONG_PRESS_MS = 600; // holding a green key this long checks it off without jumping
+const LONG_PRESS_MS = 600; // holding a green key this long checks it off without jumping; a red key: allows the permission
 const SOUND = '/System/Library/Sounds/Glass.aiff';
 const playSound = () => execFile('afplay', [SOUND], () => {});
 
@@ -111,18 +111,19 @@ export class Board {
     o.action.setImage(img).catch((e) => streamDeck.logger.warn(`setImage: ${e.message}`));
   }
 
-  /** Key down: a green key starts the long-press timer, everything else acts right away. */
+  /** Key down: a green or red key starts the long-press timer, everything else acts right away. */
   pressSlot(action) {
     const cell = this.cellBySlot.get(action.id);
     if (!cell) return;
     if (cell.kind === 'overflow') return this.nextPage();
     if (cell.kind !== 'session') return;
-    if (cell.entry.kind !== 'done') return this.jump(cell.entry, action);
-    const timer = setTimeout(() => { this.holds.delete(action.id); this.checkOff(cell.entry, action); }, LONG_PRESS_MS);
+    if (cell.entry.kind !== 'done' && cell.entry.kind !== 'waiting') return this.jump(cell.entry, action);
+    const held = cell.entry.kind === 'done' ? () => this.checkOff(cell.entry, action) : () => this.allow(cell.entry, action);
+    const timer = setTimeout(() => { this.holds.delete(action.id); held(); }, LONG_PRESS_MS);
     this.holds.set(action.id, timer);
   }
 
-  /** Key up before the timer fired: a short tap on a green key jumps and checks it off. */
+  /** Key up before the timer fired: a short tap jumps (and checks a green key off). */
   releaseSlot(action) {
     const timer = this.holds.get(action.id);
     if (!timer) return;
@@ -139,6 +140,18 @@ export class Board {
       await action.showOk();
     } catch (e) {
       streamDeck.logger.error(`ack: ${e.message}`);
+      await action.showAlert();
+    }
+  }
+
+  /** Long press on a red key: allows the permission prompt. Jumps instead when the server does not answer prompts. */
+  async allow(entry, action) {
+    try {
+      const r = await this.client.answer(entry.session.id, 'allow');
+      if (!r.ok) return this.jump(entry, action);
+      await action.showOk();
+    } catch (e) {
+      streamDeck.logger.error(`answer: ${e.message}`);
       await action.showAlert();
     }
   }

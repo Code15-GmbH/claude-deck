@@ -46,11 +46,12 @@ export function where(s) {
   return parts.join(' · ');
 }
 
-export const STATUS_LABEL = { done: 'FERTIG', waiting: 'FREIGABE', working: 'IN ARBEIT', idle: 'BEREIT', ended: 'ENDE' };
+export const STATUS_LABEL = { done: 'FERTIG', asks: 'FRAGE', waiting: 'FREIGABE', working: 'IN ARBEIT', idle: 'BEREIT', ended: 'ENDE' };
 
 export function when(s, now) {
   const since = s.attentionAt ? now - s.attentionAt : 0;
-  if (s.status === 'done') return `fertig ${ago(since)}`;
+  if (s.status === 'done') return s.asks && !s.ackedAt ? `fragt ${ago(since).replace('vor ', 'seit ')}` : `fertig ${ago(since)}`;
+  if (stalled(s, now)) return `still seit ${span(now - s.activityAt)}`;
   if (s.status === 'waiting') return `wartet ${ago(since).replace('vor ', 'seit ')}`;
   if (s.status === 'working') return `läuft seit ${span(now - (s.turnStartedAt || s.updatedAt))}`;
   if (s.status === 'ended') return `beendet ${ago(now - (s.endedAt || s.updatedAt))}`;
@@ -71,12 +72,96 @@ export function zoomAt(view, at, factor) {
   return { k, x: at.x - (at.x - view.x) * f, y: at.y - (at.y - view.y) * f };
 }
 
-// What a node shows: a finished session that was checked off is idle again.
-export const stateOf = (s) => (s.status === 'done' && s.ackedAt ? 'idle' : s.status);
-const RANK = { waiting: 3, working: 2, done: 1, idle: 0 };
+// What a node shows (same rule as displayState in server/store.mjs): a finished turn whose
+// answer ends with a question is "asks", and a finished session that was checked off is idle again.
+export function stateOf(s) {
+  if (s.status === 'done') return s.ackedAt ? 'idle' : s.asks ? 'asks' : 'done';
+  return s.status;
+}
+const RANK = { waiting: 4, asks: 3, working: 2, done: 1, idle: 0 };
+
+// A working session whose transcript (and subagents) wrote nothing for this long probably hangs.
+export const STALL_MS = 10 * 60e3;
+export const stalled = (s, now) => s.status === 'working' && s.activityAt > 0 && now - s.activityAt > STALL_MS;
+
+/** 0 to 3: how long a permission prompt or a question has been waiting (2, 10, 30 minutes). */
+export function urgency(s, now) {
+  const state = stateOf(s);
+  if ((state !== 'waiting' && state !== 'asks') || s.ackedAt) return 0;
+  const age = now - (s.attentionAt || now);
+  return age > 30 * 60e3 ? 3 : age > 10 * 60e3 ? 2 : age > 2 * 60e3 ? 1 : 0;
+}
+
+const TOOL = { Bash: 'Shell:', Read: 'liest', Edit: 'bearbeitet', MultiEdit: 'bearbeitet', Write: 'schreibt', NotebookEdit: 'bearbeitet', Grep: 'sucht', Glob: 'sucht', Agent: 'Helfer:', Task: 'Helfer:', WebFetch: 'lädt', WebSearch: 'recherchiert', Skill: 'Skill:' };
+/** What a working or waiting session is on: "Shell: Run tests", "bearbeitet store.mjs". */
+export function activity(s) {
+  const t = s.tool;
+  if (!t || (s.status !== 'working' && s.status !== 'waiting')) return '';
+  const name = TOOL[t.name] || (t.name.startsWith('mcp__') ? `${t.name.split('__').slice(1).join(' ')}:` : `${t.name}:`);
+  return t.label ? `${name} ${t.label}` : name.replace(/:$/, '');
+}
+
+export const tokens = (n) => (n >= 1e6 ? `${(n / 1e6).toFixed(1).replace('.', ',')} Mio` : n >= 1e3 ? `${Math.round(n / 1e3)}k` : String(n || 0));
+
+/**
+ * Context of a session: tokens, window and percent. The window comes from the Stop hook; without
+ * it, more than 200k tokens can only be a 1M window, and below that the percentage stays open.
+ */
+export function contextOf(s) {
+  if (!s.context) return null;
+  const window = s.contextWindow || (s.context > 200e3 ? 1e6 : 0);
+  return { tokens: s.context, window, pct: window ? Math.round((s.context / window) * 100) : null };
+}
+
+/** Short marks for the checkout: uncommitted files, unpushed commits, the pull request and its checks. */
+export function gitBadges(s) {
+  const g = s.git;
+  if (!g) return [];
+  const out = [];
+  if (g.dirty) out.push({ kind: 'dirty', text: `${g.dirty} offen` });
+  if (g.ahead) out.push({ kind: 'ahead', text: `${g.ahead} nicht gepusht` });
+  if (g.pr) {
+    const kind = g.pr.state === 'MERGED' ? 'merged' : g.pr.state === 'CLOSED' ? 'closed' : g.pr.checks || 'open';
+    const note = { merged: 'gemergt', closed: 'geschlossen', fail: 'CI rot', pending: 'CI läuft', pass: 'CI grün', open: 'offen' }[kind];
+    out.push({ kind, text: `PR #${g.pr.number} ${g.pr.state === 'DRAFT' ? 'Entwurf, ' : ''}${note}` });
+  }
+  return out;
+}
+
+/**
+ * The day as rows of coloured segments. `history` is the answer of /api/history: the state each
+ * session had at `from` plus every change since. Idle and ended stretches are not drawn.
+ * totals: ms all sessions together spent working, waiting for a permission, with an open
+ * question, and finished but not picked up.
+ */
+export function timeline(history, to) {
+  const DRAWN = new Set(['working', 'waiting', 'asks', 'done']);
+  const rows = new Map();
+  const totals = { working: 0, waiting: 0, asks: 0, done: 0 };
+  const row = (e) => {
+    if (!rows.has(e.id)) rows.set(e.id, { id: e.id, project: e.project || '?', profile: e.profile || 'main', title: '', segments: [], open: null });
+    const r = rows.get(e.id);
+    if (e.title) r.title = e.title;
+    return r;
+  };
+  const close = (r, at) => {
+    if (r.open && at > r.open.start) { r.segments.push({ ...r.open, end: at }); totals[r.open.state] += at - r.open.start; }
+    r.open = null;
+  };
+  for (const e of history.before || []) { const r = row(e); if (DRAWN.has(e.state)) r.open = { state: e.state, start: history.from }; }
+  for (const e of history.events || []) { const r = row(e); close(r, e.t); if (DRAWN.has(e.state)) r.open = { state: e.state, start: e.t }; }
+  const list = [];
+  for (const r of rows.values()) {
+    close(r, to);
+    if (r.segments.length) list.push({ id: r.id, project: r.project, profile: r.profile, title: r.title, segments: r.segments });
+  }
+  list.sort((a, b) => a.project.localeCompare(b.project, 'de') || a.segments[0].start - b.segments[0].start);
+  return { rows: list, totals, start: Math.min(to, ...list.map((r) => r.segments[0].start)) };
+}
 
 const GAP = 0.7; // free slots between two projects on the ring
 const PROJECT_RINGS = [0.42, 0.56, 0.3, 0.66]; // distances of a project from the hub, in order of preference
+const SUB_ANGLES = [25, -25, 55, -55, 80, -80].map((d) => (d * Math.PI) / 180);
 const STAGGER_FROM = 9; // from this many agents on, neighbours alternate between two rings
 
 /**
@@ -92,7 +177,7 @@ export function network(sessions, { width, height, em = 16 }) {
   const names = [...groups.keys()].sort((a, b) => a.localeCompare(b, 'de'));
   const cx = width / 2, cy = height / 2;
   const rx = Math.max(width * 0.2, width / 2 - em * 12 - 28);
-  const ry = Math.max(height * 0.22, height / 2 - 64);
+  const ry = Math.max(height * 0.22, height / 2 - em * 4.6); // room for a label of three lines above and below
   const slot = (2 * Math.PI) / (live.length + names.length * GAP || 1);
   const stagger = live.length >= STAGGER_FROM;
   const point = (angle, f) => ({ x: Math.round(cx + Math.cos(angle) * rx * f), y: Math.round(cy + Math.sin(angle) * ry * f) });
@@ -111,8 +196,17 @@ export function network(sessions, { width, height, em = 16 }) {
     list.forEach((s, j) => {
       const angle = at + (GAP / 2 + j + 0.5) * slot;
       const cos = Math.cos(angle);
-      const side = cos > 0.6 ? 'right' : cos < -0.6 ? 'left' : Math.sin(angle) < 0 ? 'top' : 'bottom';
-      agents.push({ id: s.id, s, project: name, state: stateOf(s), side, ...point(angle, stagger && agents.length % 2 ? 0.74 : 1) });
+      const inner = stagger && agents.length % 2 === 1;
+      // beside the dot on the flanks; above or below it at the top and bottom, and on the inner
+      // ring everywhere, where a label beside the dot would run into the outer neighbour
+      const side = !inner && cos > 0.6 ? 'right' : !inner && cos < -0.6 ? 'left' : Math.sin(angle) < 0 ? 'top' : 'bottom';
+      const pos = point(angle, inner ? 0.74 : 1);
+      // running subagents fan out on the side of the dot that the label leaves free
+      const away = { right: Math.PI, left: 0, top: Math.PI / 2, bottom: -Math.PI / 2 }[side];
+      const subs = (s.subagents || []).slice(0, SUB_ANGLES.length).map((a, i) => ({
+        ...a, x: Math.round(pos.x + Math.cos(away + SUB_ANGLES[i]) * em * 2), y: Math.round(pos.y + Math.sin(away + SUB_ANGLES[i]) * em * 2),
+      }));
+      agents.push({ id: s.id, s, project: name, state: stateOf(s), side, ...pos, subs });
     });
     at += sector;
   }

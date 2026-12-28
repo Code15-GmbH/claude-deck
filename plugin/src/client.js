@@ -1,5 +1,5 @@
 // Client for the local claude-deck server (../claude-deck): subscribes to the SSE
-// stream for live session state and calls /api/focus and /api/ack on key presses.
+// stream for live session state and calls /api/focus, /api/ack and /api/answer on key presses.
 // Port and view token come from ~/.claude-deck/config.json (re-read on every connect).
 import { EventEmitter } from 'node:events';
 import fs from 'node:fs';
@@ -22,7 +22,7 @@ export class DeckClient extends EventEmitter {
   config() {
     try {
       const c = JSON.parse(fs.readFileSync(path.join(this.dir, 'config.json'), 'utf8'));
-      return { base: `http://127.0.0.1:${c.port || 4777}`, key: c.viewToken || '' };
+      return { base: `http://127.0.0.1:${c.port || 4777}`, key: c.viewToken || '', control: c.controlToken || '' };
     } catch { return null; }
   }
 
@@ -90,10 +90,10 @@ export class DeckClient extends EventEmitter {
     if (was !== value) this.emit('connection', value, error);
   }
 
-  async post(p, body) {
+  async post(p, body, query = () => '') {
     const cfg = this.config();
     if (!cfg) throw new Error('Server configuration missing');
-    const res = await fetch(`${cfg.base}${p}?key=${encodeURIComponent(cfg.key)}`, {
+    const res = await fetch(`${cfg.base}${p}?key=${encodeURIComponent(cfg.key)}${query(cfg)}`, {
       method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body), signal: AbortSignal.timeout(6000),
     });
     const text = await res.text();
@@ -105,4 +105,6 @@ export class DeckClient extends EventEmitter {
 
   focus(id) { return this.post('/api/focus', { id }); }
   ack(id, acked = true) { return this.post('/api/ack', { id, acked }); }
+  /** Answers a permission prompt (allow or deny). The server refuses unless its config has allowAnswers. */
+  answer(id, answer) { return this.post('/api/answer', { id, answer }, (cfg) => `&control=${encodeURIComponent(cfg.control)}`); }
 }

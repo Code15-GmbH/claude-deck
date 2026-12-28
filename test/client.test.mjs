@@ -29,10 +29,10 @@ test('config and dashboardUrl', () => {
   assert.equal(c.config(), null);
   assert.equal(c.dashboardUrl(), '');
   writeConfig({ port: 4800, viewToken: 'a b' });
-  assert.deepEqual(c.config(), { base: 'http://127.0.0.1:4800', key: 'a b' });
+  assert.deepEqual(c.config(), { base: 'http://127.0.0.1:4800', key: 'a b', control: '' });
   assert.equal(c.dashboardUrl(), 'http://localhost:4800/?key=a%20b');
   writeConfig({});
-  assert.deepEqual(c.config(), { base: 'http://127.0.0.1:4777', key: '' });
+  assert.deepEqual(c.config(), { base: 'http://127.0.0.1:4777', key: '', control: '' });
 });
 
 test('handle parses state events and ignores everything else', () => {
@@ -137,4 +137,14 @@ test('post, focus and ack', async () => {
   assert.deepEqual(JSON.parse(fetchMock.mock.calls[1][1].body), { id: 's1', acked: true });
   assert.deepEqual(await c.focus('s2'), { ok: false, reason: 'tab-closed' }); // server answer is passed through
   await assert.rejects(c.ack('s3', false), /HTTP 500/);
+});
+
+test('answer posts with the control token from the config', async () => {
+  const c = new DeckClient({ dir });
+  writeConfig({ port: 2, viewToken: 'v', controlToken: 'c t' });
+  const fetchMock = vi.fn().mockResolvedValueOnce({ ok: false, status: 403, text: async () => '{"ok":false,"reason":"answers-off"}' });
+  vi.stubGlobal('fetch', fetchMock);
+  assert.deepEqual(await c.answer('s1', 'allow'), { ok: false, reason: 'answers-off' });
+  assert.equal(fetchMock.mock.calls[0][0], 'http://127.0.0.1:2/api/answer?key=v&control=c%20t');
+  assert.deepEqual(JSON.parse(fetchMock.mock.calls[0][1].body), { id: 's1', answer: 'allow' });
 });

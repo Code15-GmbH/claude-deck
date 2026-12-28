@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { network, profileOf, STATUS_LABEL, when, where, zoomAt } from './lib.js';
+import { activity, contextOf, gitBadges, network, profileOf, stalled, STATUS_LABEL, tokens, urgency, when, where, zoomAt } from './lib.js';
 
 // Network view: hub -> projects -> sessions. The layout comes from lib.js (network());
 // this file only measures the stage and draws it. Zoom: mouse wheel or pinch, drag to move.
@@ -17,12 +17,15 @@ function useSize(ref) {
   return size;
 }
 
-function Detail({ s, now, minimal, onFocus, onClose }) {
+function Detail({ s, state, now, minimal, onFocus, onAnswer, canAnswer, onClose }) {
   const [jump, setJump] = useState('');
+  const doing = activity(s);
+  const c = contextOf(s);
+  const send = (what) => async () => { setJump('…'); setJump((await onAnswer(s.id, what)) ? '' : 'Antwort nicht möglich'); };
   const p = profileOf(s.profile);
   const focus = async () => { setJump('…'); setJump((await onFocus(s.id)) ? '' : 'Sprung nicht möglich'); };
   return (
-    <aside className={`net-detail ${s.status}`} style={{ '--band': p.color }}>
+    <aside className={`net-detail ${state}`} style={{ '--band': p.color }}>
       <header>
         <span className="callsign">{s.project}</span>
         {s.branch && <span className="branch">{s.branch}</span>}
@@ -30,17 +33,22 @@ function Detail({ s, now, minimal, onFocus, onClose }) {
       </header>
       <div className="net-detail-title">{s.title || 'ohne Titel'}</div>
       <div className="net-detail-meta">
-        <span className="status">{STATUS_LABEL[s.status]}</span>
+        <span className="status">{STATUS_LABEL[state === 'asks' ? 'asks' : s.status]}</span>
         <span>{when(s, now)}</span>
         <span>{p.label}</span>
         <span>{where(s)}</span>
         <span>{s.turns} {s.turns === 1 ? 'Auftrag' : 'Aufträge'}</span>
+        {c && <span className={c.pct >= 80 ? 'warn' : ''}>Kontext {tokens(c.tokens)}{c.pct !== null ? ` (${c.pct} %)` : ''}</span>}
       </div>
-      {!minimal && s.status === 'waiting' && s.waitingReason && <p className="reason">{s.waitingReason}</p>}
+      {gitBadges(s).length > 0 && <div className="marks">{gitBadges(s).map((m) => <span key={m.text} className={`mark ${m.kind}`}>{m.text}</span>)}</div>}
+      {!minimal && doing && <p className={s.status === 'waiting' ? 'reason' : ''}><b>{s.status === 'waiting' ? 'Will' : 'Gerade'}</b>{doing}{s.tool.detail && s.tool.detail !== s.tool.label ? <code className="net-cmd">{s.tool.detail}</code> : null}</p>}
+      {s.subagents?.length > 0 && <p><b>Helfer</b>{s.subagents.map((a) => [a.type, minimal ? '' : a.description].filter(Boolean).join(': ') || 'Helfer').join(' · ')}</p>}
+      {!minimal && s.status === 'waiting' && !doing && s.waitingReason && <p className="reason">{s.waitingReason}</p>}
       {!minimal && s.prompt && <p><b>Auftrag</b>{s.prompt}</p>}
       {!minimal && s.status !== 'working' && s.lastMessage && <p><b>Ergebnis</b>{s.lastMessage}</p>}
       <footer>
         <button className="net-jump" onClick={focus}>Zum Terminal springen</button>
+        {canAnswer(s) && <><button className="net-jump allow" onClick={send('allow')}>Erlauben</button><button className="net-jump deny" onClick={send('deny')}>Ablehnen</button></>}
         {jump && <span className="net-jump-note">{jump}</span>}
       </footer>
     </aside>
@@ -97,7 +105,7 @@ function useZoom(stage) {
   return { view, handlers, step, reset: () => setView(HOME) };
 }
 
-export default function Network({ sessions, now, minimal, onFocus }) {
+export default function Network({ sessions, now, minimal, onFocus, onAnswer, canAnswer }) {
   const stage = useRef(null);
   const size = useSize(stage);
   const zoom = useZoom(stage);
@@ -119,8 +127,9 @@ export default function Network({ sessions, now, minimal, onFocus }) {
             ))}
             {net.agents.map((a) => {
               const p = projectAt.get(a.project);
-              return <line key={a.id} className={`link ${a.state}`} x1={p.x} y1={p.y} x2={a.x} y2={a.y} />;
+              return <line key={a.id} className={`link ${a.state} ${stalled(a.s, now) ? 'stalled' : ''}`} x1={p.x} y1={p.y} x2={a.x} y2={a.y} />;
             })}
+            {net.agents.flatMap((a) => a.subs.map((b) => <line key={b.id} className="link sub" x1={a.x} y1={a.y} x2={b.x} y2={b.y} />))}
           </svg>
 
           <div className="net-hub" style={{ left: net.hub.x, top: net.hub.y }}>
@@ -135,10 +144,14 @@ export default function Network({ sessions, now, minimal, onFocus }) {
             </div>
           ))}
 
+          {net.agents.flatMap((a) => a.subs.map((b) => (
+            <span key={b.id} className="net-sub" style={{ left: b.x, top: b.y }} title={[b.type, minimal ? '' : b.description].filter(Boolean).join(': ')} />
+          )))}
+
           {net.agents.map(({ id, s, x, y, state, side }) => (
             <button
               key={id}
-              className={`net-agent ${state} ${side} ${selected === id ? 'selected' : ''}`}
+              className={`net-agent ${state} ${side} u${urgency(s, now)} ${stalled(s, now) ? 'stalled' : ''} ${selected === id ? 'selected' : ''}`}
               style={{ left: x, top: y, '--band': profileOf(s.profile).color }}
               onClick={(e) => { e.stopPropagation(); setSelected(selected === id ? null : id); }}
             >
@@ -146,6 +159,13 @@ export default function Network({ sessions, now, minimal, onFocus }) {
               <span className="tag">
                 <span className="tag-title">{s.title || (minimal ? '' : s.prompt) || 'ohne Titel'}</span>
                 <span className="tag-sub">{when(s, now)}</span>
+                {!minimal && activity(s) && <span className="tag-act">{activity(s)}</span>}
+                {(contextOf(s)?.pct >= 80 || s.git?.pr) && (
+                  <span className="marks">
+                    {contextOf(s)?.pct >= 80 && <span className="mark pending">Kontext {contextOf(s).pct} %</span>}
+                    {gitBadges(s).filter((m) => m.kind !== 'dirty' && m.kind !== 'ahead').map((m) => <span key={m.text} className={`mark ${m.kind}`}>{m.text}</span>)}
+                  </span>
+                )}
               </span>
             </button>
           ))}
@@ -160,12 +180,12 @@ export default function Network({ sessions, now, minimal, onFocus }) {
       </div>
 
       <div className="net-legend">
-        <span className="waiting">Freigabe</span><span className="working">Arbeitet</span><span className="done">Fertig</span><span className="idle">Bereit</span>
+        <span className="waiting">Freigabe</span><span className="asks">Frage</span><span className="working">Arbeitet</span><span className="done">Fertig</span><span className="idle">Bereit</span>
       </div>
 
       {current && (
         <div onClick={(e) => e.stopPropagation()}>
-          <Detail key={current.id} s={current.s} now={now} minimal={minimal} onFocus={onFocus} onClose={() => setSelected(null)} />
+          <Detail key={current.id} s={current.s} state={current.state} now={now} minimal={minimal} onFocus={onFocus} onAnswer={onAnswer} canAnswer={canAnswer} onClose={() => setSelected(null)} />
         </div>
       )}
     </section>

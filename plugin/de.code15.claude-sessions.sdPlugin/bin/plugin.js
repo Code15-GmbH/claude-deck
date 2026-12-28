@@ -9575,7 +9575,7 @@ function renderAlarm(on) {
 // of them onto the deck as you like.
 
 const UUID = 'de.code15.claude-sessions';
-const LONG_PRESS_MS = 600; // holding a green key this long checks it off without jumping
+const LONG_PRESS_MS = 600; // holding a green key this long checks it off without jumping; a red key: allows the permission
 const SOUND = '/System/Library/Sounds/Glass.aiff';
 const playSound = () => execFile('afplay', [SOUND], () => {});
 
@@ -9678,18 +9678,19 @@ class Board {
     o.action.setImage(img).catch((e) => streamDeck.logger.warn(`setImage: ${e.message}`));
   }
 
-  /** Key down: a green key starts the long-press timer, everything else acts right away. */
+  /** Key down: a green or red key starts the long-press timer, everything else acts right away. */
   pressSlot(action) {
     const cell = this.cellBySlot.get(action.id);
     if (!cell) return;
     if (cell.kind === 'overflow') return this.nextPage();
     if (cell.kind !== 'session') return;
-    if (cell.entry.kind !== 'done') return this.jump(cell.entry, action);
-    const timer = setTimeout(() => { this.holds.delete(action.id); this.checkOff(cell.entry, action); }, LONG_PRESS_MS);
+    if (cell.entry.kind !== 'done' && cell.entry.kind !== 'waiting') return this.jump(cell.entry, action);
+    const held = cell.entry.kind === 'done' ? () => this.checkOff(cell.entry, action) : () => this.allow(cell.entry, action);
+    const timer = setTimeout(() => { this.holds.delete(action.id); held(); }, LONG_PRESS_MS);
     this.holds.set(action.id, timer);
   }
 
-  /** Key up before the timer fired: a short tap on a green key jumps and checks it off. */
+  /** Key up before the timer fired: a short tap jumps (and checks a green key off). */
   releaseSlot(action) {
     const timer = this.holds.get(action.id);
     if (!timer) return;
@@ -9706,6 +9707,18 @@ class Board {
       await action.showOk();
     } catch (e) {
       streamDeck.logger.error(`ack: ${e.message}`);
+      await action.showAlert();
+    }
+  }
+
+  /** Long press on a red key: allows the permission prompt. Jumps instead when the server does not answer prompts. */
+  async allow(entry, action) {
+    try {
+      const r = await this.client.answer(entry.session.id, 'allow');
+      if (!r.ok) return this.jump(entry, action);
+      await action.showOk();
+    } catch (e) {
+      streamDeck.logger.error(`answer: ${e.message}`);
       await action.showAlert();
     }
   }
@@ -9799,7 +9812,7 @@ class Alarm extends BoardAction {
 }
 
 // Client for the local claude-deck server (../claude-deck): subscribes to the SSE
-// stream for live session state and calls /api/focus and /api/ack on key presses.
+// stream for live session state and calls /api/focus, /api/ack and /api/answer on key presses.
 // Port and view token come from ~/.claude-deck/config.json (re-read on every connect).
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -9818,7 +9831,7 @@ class DeckClient extends EventEmitter$1 {
   config() {
     try {
       const c = JSON.parse(fs.readFileSync(path.join(this.dir, 'config.json'), 'utf8'));
-      return { base: `http://127.0.0.1:${c.port || 4777}`, key: c.viewToken || '' };
+      return { base: `http://127.0.0.1:${c.port || 4777}`, key: c.viewToken || '', control: c.controlToken || '' };
     } catch { return null; }
   }
 
@@ -9886,10 +9899,10 @@ class DeckClient extends EventEmitter$1 {
     if (was !== value) this.emit('connection', value, error);
   }
 
-  async post(p, body) {
+  async post(p, body, query = () => '') {
     const cfg = this.config();
     if (!cfg) throw new Error('Server configuration missing');
-    const res = await fetch(`${cfg.base}${p}?key=${encodeURIComponent(cfg.key)}`, {
+    const res = await fetch(`${cfg.base}${p}?key=${encodeURIComponent(cfg.key)}${query(cfg)}`, {
       method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body), signal: AbortSignal.timeout(6000),
     });
     const text = await res.text();
@@ -9901,6 +9914,8 @@ class DeckClient extends EventEmitter$1 {
 
   focus(id) { return this.post('/api/focus', { id }); }
   ack(id, acked = true) { return this.post('/api/ack', { id, acked }); }
+  /** Answers a permission prompt (allow or deny). The server refuses unless its config has allowAnswers. */
+  answer(id, answer) { return this.post('/api/answer', { id, answer }, (cfg) => `&control=${encodeURIComponent(cfg.control)}`); }
 }
 
 // Entry point of the Stream Deck plugin (bundled to de.code15.claude-sessions.sdPlugin/bin/plugin.js).

@@ -24,6 +24,7 @@ class FakeClient extends EventEmitter {
     this.lastError = '';
     this.focus = vi.fn(async () => ({ ok: true }));
     this.ack = vi.fn(async () => ({}));
+    this.answer = vi.fn(async () => ({ ok: true }));
     this.dashboardUrl = vi.fn(() => 'http://localhost:4777/?key=k');
   }
 }
@@ -323,4 +324,38 @@ test('action classes delegate to the board', async () => {
   assert.equal(b.alarm, false);
   alarm.onWillDisappear(ev);
   assert.equal(b.others.size, 0);
+});
+
+test('red key: a tap jumps, a long press allows the permission', async () => {
+  vi.useFakeTimers();
+  const b = makeBoard([sess('p', 'waiting')]);
+  const a = fakeAction();
+  b.addSlot(a);
+  b.update(false);
+  b.pressSlot(a);
+  await b.releaseSlot(a);
+  assert.deepEqual(b.client.focus.mock.calls, [['p']]);
+  assert.equal(b.client.answer.mock.calls.length, 0);
+
+  b.pressSlot(a);
+  await vi.advanceTimersByTimeAsync(600);
+  assert.deepEqual(b.client.answer.mock.calls, [['p', 'allow']]);
+  assert.equal(b.client.focus.mock.calls.length, 1); // allowed without jumping
+  assert.equal(a.showOk.mock.calls.length, 2);
+});
+
+test('long press on a red key jumps when the server does not answer prompts, and alerts on errors', async () => {
+  vi.useFakeTimers();
+  const b = makeBoard([sess('p', 'waiting')]);
+  const a = fakeAction();
+  b.addSlot(a);
+  b.update(false);
+  b.client.answer.mockResolvedValueOnce({ ok: false, reason: 'answers-off' });
+  b.pressSlot(a);
+  await vi.advanceTimersByTimeAsync(600);
+  assert.deepEqual(b.client.focus.mock.calls, [['p']]);
+  b.client.answer.mockRejectedValueOnce(new Error('down'));
+  b.pressSlot(a);
+  await vi.advanceTimersByTimeAsync(600);
+  assert.equal(a.showAlert.mock.calls.length, 1);
 });
