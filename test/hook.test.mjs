@@ -173,3 +173,8 @@ test('Stop says how many helpers still run in the background', () => {
   assert.equal(H.buildEvent({ ...base, background_tasks: [{ type: 'subagent', status: 'running' }] }, opts).helpers, 1);
   assert.equal('helpers' in H.buildEvent(base, opts), false); // an older Claude Code: the server looks itself
 });
+
+test('a session inside Herdr carries its terminal id', () => {
+  const ev = H.buildEvent({ session_id: 's', hook_event_name: 'Stop' }, { proc: { pid: 1, tty: 'ttys018' }, env: { TERM_PROGRAM: 'ghostty', HC_TERMINAL_ID: 't5' }, now: 1, cwd: '/x' });
+  assert.deepEqual(ev.term, { program: 'ghostty', cursor: false, itermSession: '', tty: 'ttys018', tmux: '', herdr: 't5' });
+});

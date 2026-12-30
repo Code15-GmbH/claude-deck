@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'vitest';
-import { nextWall, requestedWall, WALL_VIEWS } from '../server/wall.mjs';
+import { EXTRA_VIEWS, nextWall, requestedWall, WALL_VIEWS } from '../server/wall.mjs';
 import { lastQuestion } from '../server/transcript.mjs';
 import { CLEAR_MS, network, shortSpan, usageBars, wall, WALL_LABEL, wallLayout, wallSessions, warnings } from '../web/src/lib.js';
 
@@ -11,7 +11,17 @@ test('the wall key walks through the views and wraps around', () => {
   assert.deepEqual(WALL_VIEWS, ['auto', 'liste', 'netz', 'tag']);
   assert.deepEqual(WALL_VIEWS.map(nextWall), ['liste', 'netz', 'tag', 'auto']);
   assert.equal(nextWall('unknown'), 'auto');
-  assert.deepEqual(Object.keys(WALL_LABEL), WALL_VIEWS); // the dashboard names every view the server knows
+  assert.deepEqual(Object.keys(WALL_LABEL), [...WALL_VIEWS, ...EXTRA_VIEWS]); // the dashboard names every view the server knows
+  assert.equal(nextWall('kameras'), 'auto'); // the camera view is not part of the round
+});
+
+test('the camera view is toggled by its own key', () => {
+  assert.equal(requestedWall('netz', { toggle: 'kameras' }), 'kameras');
+  assert.equal(requestedWall('kameras', { toggle: 'kameras' }), 'auto');
+  assert.equal(requestedWall('auto', { view: 'kameras' }), 'kameras');
+  assert.equal(requestedWall('kameras', { next: true }), 'auto');
+  assert.equal(requestedWall('auto', { toggle: 'nonsense' }), '');
+  assert.equal(wallLayout('kameras', { answers: [1] }), 'kameras');
 });
 
 test('requestedWall takes a known view or the next one', () => {

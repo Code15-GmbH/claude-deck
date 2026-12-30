@@ -1,0 +1,20 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- Autostart for the Ring bridge at login. NOT installed automatically.
+     Install:   sed "s|/path/to/claude-deck|$PWD|" scripts/de.code15.claude-deck-ring.plist > ~/Library/LaunchAgents/de.code15.claude-deck-ring.plist && launchctl load ~/Library/LaunchAgents/de.code15.claude-deck-ring.plist
+     Remove:    launchctl unload ~/Library/LaunchAgents/de.code15.claude-deck-ring.plist && rm ~/Library/LaunchAgents/de.code15.claude-deck-ring.plist
+     Logs:      ~/.claude-deck/ring.log -->
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>Label</key><string>de.code15.claude-deck-ring</string>
+  <key>ProgramArguments</key>
+  <array>
+    <string>/bin/sh</string>
+    <string>-c</string>
+    <!-- nvm's node is not on launchd's PATH: use the newest installed one -->
+    <string>NODE="$(command -v node || ls -d "$HOME"/.nvm/versions/node/*/bin/node | sort -V | tail -1)"; mkdir -p "$HOME/.claude-deck"; exec "$NODE" /path/to/claude-deck/ring/bridge.mjs &gt;&gt; "$HOME/.claude-deck/ring.log" 2&gt;&amp;1</string>
+  </array>
+  <key>RunAtLoad</key><true/>
+  <key>KeepAlive</key><true/>
+</dict>
+</plist>

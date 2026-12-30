@@ -11,7 +11,7 @@ import Wall from './Wall.jsx';
 //               &still=1           no animations (very weak hardware)
 //               &view=netz|tag     start in the network or day view (else the last one used on this device)
 //               &view=wand         wall screen: one fixed screen, the server says what it shows (Stream Deck key, /api/wall)
-//               &wall=liste|netz|tag  wall screen: always this view, whatever the server says
+//               &wall=liste|netz|tag|kameras  wall screen: always this view, whatever the server says
 //               &clear=30          wall screen: minutes until a finished session without a question leaves it (0 = never)
 //               &rotate=30         wall screen: change the view every 30 s (&views=board,netz,tag picks which)
 //               &night=22-7        wall screen: dim between 22 and 7 o'clock unless something waits for you
@@ -35,7 +35,7 @@ const NIGHT = (params.get('night') || '').match(/^(\d{1,2})-(\d{1,2})$/)?.slice(
 if (params.get('control')) store.set('deck.control', params.get('control'));
 const CONTROL = params.get('control') || store.get('deck.control') || '';
 const CLEAR = params.has('clear') ? Math.max(0, Number(params.get('clear')) || 0) * 60e3 : CLEAR_MS;
-const WALL_PIN = ['liste', 'netz', 'tag'].includes(params.get('wall')) ? params.get('wall') : '';
+const WALL_PIN = ['liste', 'netz', 'tag', 'kameras'].includes(params.get('wall')) ? params.get('wall') : '';
 const REMIND_MS = 5 * 60e3; // with sound on, an open permission or question chimes again this often
 
 const FRESH_MS = 90e3; // strip glows this long after it finished

@@ -107,6 +107,7 @@ export class Board {
       }
       case 'alarm': img = R.renderAlarm(this.alarm); break;
       case 'wall': img = R.renderWall(this.client.wall, connected); break;
+      case 'cameras': img = R.renderCameras(this.client.wall, connected); break;
       default: return;
     }
     o.action.setImage(img).catch((e) => streamDeck.logger.warn(`setImage: ${e.message}`));
@@ -278,4 +279,11 @@ export class WallView extends BoardAction {
   onWillDisappear(ev) { this.board.removeOther(ev.action.id); }
   onKeyDown(ev) { return this.board.pressWall(ev.action); }
   onKeyUp(ev) { return this.board.releaseWall(ev.action); }
+}
+
+export class Cameras extends BoardAction {
+  manifestId = `${UUID}.cameras`;
+  onWillAppear(ev) { this.board.addOther(ev.action, 'cameras'); }
+  onWillDisappear(ev) { this.board.removeOther(ev.action.id); }
+  onKeyDown(ev) { return this.board.setWall({ toggle: 'kameras' }, ev.action); }
 }

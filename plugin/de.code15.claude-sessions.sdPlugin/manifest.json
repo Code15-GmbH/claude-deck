@@ -74,6 +74,16 @@
       "States": [{ "Image": "imgs/key" }]
     },
     {
+      "Name": "Kameras",
+      "UUID": "de.code15.claude-sessions.cameras",
+      "Icon": "imgs/cameras",
+      "Tooltip": "Zeigt die Ring-Kameras live auf dem Wandbildschirm. Noch ein Druck stellt die Wand zurück auf Automatik.",
+      "Controllers": ["Keypad"],
+      "SupportedInMultiActions": false,
+      "UserTitleEnabled": false,
+      "States": [{ "Image": "imgs/key" }]
+    },
+    {
       "Name": "Alarm",
       "UUID": "de.code15.claude-sessions.alarm",
       "Icon": "imgs/alarm",

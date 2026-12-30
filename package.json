@@ -8,6 +8,8 @@
   "scripts": {
     "start": "node server/server.mjs",
     "urls": "node server/server.mjs --urls",
+    "ring": "node ring/bridge.mjs",
+    "ring:login": "node ring/login.mjs",
     "hooks:check": "node scripts/install-hooks.mjs",
     "hooks:install": "node scripts/install-hooks.mjs --apply",
     "hooks:uninstall": "node scripts/install-hooks.mjs --uninstall --apply",
@@ -29,7 +31,8 @@
   "dependencies": {
     "@elgato/streamdeck": "^3.0.4",
     "react": "^19.1.0",
-    "react-dom": "^19.1.0"
+    "react-dom": "^19.1.0",
+    "ring-client-api": "^15.0.1"
   },
   "devDependencies": {
     "@rollup/plugin-commonjs": "^28.0.0",

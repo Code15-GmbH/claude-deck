@@ -12,7 +12,7 @@ vi.mock('@elgato/streamdeck', () => ({ default: sd, SingletonAction: class {} })
 const cp = vi.hoisted(() => ({ execFile: vi.fn() }));
 vi.mock('node:child_process', () => cp);
 
-const { Alarm, Board, NextUrgent, Overview, Page, ProfileFilter, SessionSlot, WallView } = await import('../plugin/src/actions.js');
+const { Alarm, Board, Cameras, NextUrgent, Overview, Page, ProfileFilter, SessionSlot, WallView } = await import('../plugin/src/actions.js');
 
 const decode = (uri) => Buffer.from(uri.split(',')[1], 'base64').toString('utf8');
 
@@ -396,4 +396,18 @@ test('the wall key: a tap shows the next view, holding goes back to automatic', 
 
   action.onWillDisappear({ action: key });
   assert.equal(b.others.size, 0);
+});
+
+test('the camera key toggles the camera view of the wall', async () => {
+  const b = makeBoard();
+  b.client.wall = 'auto';
+  b.client.setWall = vi.fn(async () => ({ ok: true, view: 'kameras' }));
+  const key = fakeAction();
+  const action = new Cameras(b);
+  action.onWillAppear({ action: key });
+  assert.ok(lastImage(key).includes('>zeigen<'));
+  await action.onKeyDown({ action: key });
+  assert.deepEqual(b.client.setWall.mock.calls[0][0], { toggle: 'kameras' });
+  assert.ok(lastImage(key).includes('>an der Wand<'));
+  action.onWillDisappear({ action: key });
 });

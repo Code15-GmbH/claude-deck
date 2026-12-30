@@ -37,6 +37,7 @@ test('appName maps terminal programs', async () => {
   assert.equal(appName({ program: 'iTerm.app' }), 'iTerm');
   assert.equal(appName({ program: 'vscode', cursor: true }), 'Cursor');
   assert.equal(appName({ program: 'Alacritty' }), 'Alacritty');
+  assert.equal(appName({ program: 'ghostty', herdr: 't5' }), 'Herdr'); // Herdr calls itself ghostty
   assert.equal(appName(undefined), '');
 });
 
@@ -128,4 +129,33 @@ test('locateAll: without iTerm sessions no AppleScript runs', async () => {
   const { locations } = await locateAll([{ id: 'x', term: { program: 'Apple_Terminal' } }]);
   assert.deepEqual(locations.get('x'), { app: 'Terminal', tty: '' });
   assert.equal(calls('osascript').length, 0);
+});
+
+test('sessionName: the tab name without the program and marks, nothing for a bare shell', async () => {
+  const { sessionName } = await load();
+  assert.equal(sessionName('Meta Ads (claude)'), 'Meta Ads');
+  assert.equal(sessionName('✳ Report verschicken (node)'), 'Report verschicken');
+  assert.equal(sessionName('Claude Code (claude)'), '');
+  assert.equal(sessionName('-zsh'), '');
+  assert.equal(sessionName('nicopi@deckpi: ~ (ssh)'), '');
+  assert.equal(sessionName(undefined), '');
+});
+
+test('locateAll takes the name of the tab from iTerm2 and the title from Herdr', async () => {
+  const { locateAll } = await load();
+  replies.osascript = '11\t2\tUUID-1\t/dev/ttys004\tFenster\tMeta Ads (claude)\n11\t3\tUUID-2\t/dev/ttys005\tFenster\t-zsh\n';
+  const hc = path.join(process.env.HOME || '', '.local', 'bin', 'herdr-core');
+  replies[hc] = JSON.stringify({ title: 'Klickpfade', labels: { where: 'dinnito / 1' } });
+  const { locations } = await locateAll([
+    { id: 'a', term: { itermSession: 'UUID-1' } }, { id: 'b', term: { itermSession: 'UUID-2' } },
+    { id: 'h', term: { program: 'ghostty', herdr: 't7' } },
+  ]);
+  assert.equal(locations.get('a').name, 'Meta Ads');
+  assert.equal('name' in locations.get('b'), false);
+  assert.deepEqual(locations.get('h'), { app: 'Herdr', tty: '', tab: 't7', name: 'Klickpfade', windowTitle: 'dinnito / 1' });
+  assert.deepEqual(calls(hc)[0][1], ['get', 't7', '--json']);
+  replies[hc] = new Error('gone');
+  assert.deepEqual((await locateAll([{ id: 'h', term: { herdr: 't7' } }])).locations.get('h'), { app: 'Herdr', tty: '', tab: 't7' });
+  replies[hc] = '{}';
+  assert.deepEqual((await locateAll([{ id: 'h', term: { herdr: 't7' } }])).locations.get('h'), { app: 'Herdr', tty: '', tab: 't7' });
 });

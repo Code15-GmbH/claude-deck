@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { EventEmitter } from 'node:events';
 import fs from 'node:fs';
+import http from 'node:http';
 import os from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, test, vi } from 'vitest';
@@ -452,6 +453,7 @@ test('the wall: every dashboard gets the view, the key order and the build; /api
 
   const wallPost = (body) => post('/api/wall?key=view-token', body);
   assert.equal((await post('/api/wall?key=wrong', { next: true })).status, 401);
+  await tick(50); // the refresh the events started has reported the checkout
   const v = deck.snapshot().version;
   let res = await wallPost({ next: true });
   assert.deepEqual([res.status, await res.json()], [200, { ok: true, view: 'liste' }]);
@@ -505,4 +507,51 @@ test('a Stop while background helpers run keeps the session working, also when t
   deck.sessions.s1.activityAt = 1; deck.sessions.s1.finishedAt = 1;
   await deck.refresh();
   assert.equal(deck.sessions.s1.status, 'working'); // the transcript facts set activityAt again
+});
+
+test('Ring: the bridge reports cameras and events, the wall gets them, pictures are passed on', async () => {
+  // a stand-in for the Ring bridge
+  const bridge = http.createServer((req, res) => {
+    if (req.url === '/snapshot/7') { res.writeHead(200, { 'Content-Type': 'image/jpeg' }); return res.end('JPEG'); }
+    if (req.url === '/stream/7') { res.writeHead(200, { 'Content-Type': 'video/mp4' }); return res.end('MP4'); }
+    res.writeHead(404, { 'Content-Type': 'application/json' }); res.end('{}');
+  });
+  await new Promise((r) => bridge.listen(0, '127.0.0.1', r));
+  try {
+    await start({ cfg: { ...cfg, ringPort: bridge.address().port } });
+    assert.deepEqual(deck.snapshot().ring, { cameras: [], alert: null });
+    const ring = (body, token = 'in-token') => post('/api/ring', body, { Authorization: `Bearer ${token}` });
+    assert.equal((await ring({ cameras: [] }, 'wrong')).status, 401);
+    const v = deck.snapshot().version;
+    assert.equal((await ring({ cameras: [{ id: 7, name: 'Klingel', doorbell: true }] })).status, 204);
+    assert.deepEqual(deck.snapshot().ring.cameras, [{ id: '7', name: 'Klingel', doorbell: true }]);
+    assert.equal(deck.snapshot().version, v + 1);
+    await ring({ cameras: [{ id: 7, name: 'Klingel', doorbell: true }] }); // nothing new, nothing sent
+    assert.equal(deck.snapshot().version, v + 1);
+    await ring({ event: { camera: '7', kind: 'ding' } });
+    assert.equal(deck.snapshot().ring.alert.kind, 'ding');
+
+    assert.equal((await fetch(`${base}/api/ring/stream/7?key=wrong`)).status, 401);
+    let res = await fetch(`${base}/api/ring/snapshot/7?key=view-token`);
+    assert.deepEqual([res.status, res.headers.get('content-type'), await res.text()], [200, 'image/jpeg', 'JPEG']);
+    res = await fetch(`${base}/api/ring/stream/7?key=view-token`);
+    assert.deepEqual([res.headers.get('content-type'), await res.text()], ['video/mp4', 'MP4']);
+    assert.equal((await fetch(`${base}/api/ring/stream/9?key=view-token`)).status, 404);
+
+    assert.deepEqual(await (await post('/api/wall?key=view-token', { toggle: 'kameras' })).json(), { ok: true, view: 'kameras' });
+    assert.deepEqual(await (await post('/api/wall?key=view-token', { toggle: 'kameras' })).json(), { ok: true, view: 'auto' });
+  } finally { await new Promise((r) => bridge.close(r)); }
+  // the bridge is gone
+  const res = await fetch(`${base}/api/ring/snapshot/7?key=view-token`);
+  assert.equal(res.status, 502);
+});
+
+test('a session is called what its terminal tab is called', async () => {
+  await start({ locate: vi.fn(async (list) => ({ locations: new Map(list.map((s) => [s.id, { app: 'iTerm', name: 'Meta Ads' }])), currentDesktop: [] })) });
+  await event(ev('UserPromptSubmit', { prompt: 'x', title: 'Vom Hook' }));
+  await tick(50);
+  assert.equal(deck.sessions.s1.title, 'Meta Ads');
+  await event(ev('Stop', { title: 'Vom Hook' }));
+  await tick(50);
+  assert.equal(deck.sessions.s1.title, 'Meta Ads');
 });

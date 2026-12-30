@@ -229,7 +229,17 @@ export function network(sessions, { width, height, em = 16, labelEm = 12 }) {
 }
 
 // --- wall screen ---------------------------------------------------------------
-export const WALL_LABEL = { auto: 'Automatik', liste: 'Liste', netz: 'Netz', tag: 'Tag' };
+export const WALL_LABEL = { auto: 'Automatik', liste: 'Liste', netz: 'Netz', tag: 'Tag', kameras: 'Kameras' };
+
+// how long the wall shows a camera after its doorbell rang or something moved (as in server/ring.mjs)
+export const RING_MS = { ding: 90e3, motion: 45e3 };
+/** The camera the wall opens by itself right now: {camera, name, kind, at, left}; null when there is none. */
+export function ringAlert(ring, now) {
+  const a = ring?.alert;
+  const left = a && RING_MS[a.kind] ? RING_MS[a.kind] - (now - a.at) : 0;
+  if (left <= 0) return null;
+  return { ...a, left, name: (ring.cameras || []).find((c) => c.id === a.camera)?.name || 'Kamera' };
+}
 export const CLEAR_MS = 30 * 60e3; // a finished session without a question leaves the wall by itself after this long
 
 /**

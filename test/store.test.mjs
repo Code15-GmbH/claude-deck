@@ -266,3 +266,16 @@ test('settle: helpers that never report back end the wait after the grace time',
   assert.equal(s.a.attentionAt, 10_000 + BACKGROUND_GRACE_MS);
   assert.equal(settle(s.a), false);
 });
+
+test('the name the terminal tab shows wins over the title of the hook', () => {
+  const s = {};
+  applyEvent(s, ev('UserPromptSubmit', { prompt: 'x', title: 'Vom Hook' }));
+  assert.equal(s.a.title, 'Vom Hook');
+  s.a.title = s.a.termTitle = 'Vom Tab'; // what the server does when the terminal knows a name
+  applyEvent(s, ev('Stop', { title: 'Vom Hook' }));
+  assert.equal(s.a.title, 'Vom Tab');
+  applyEvent(s, ev('SessionStart', { source: 'clear' })); // /clear: the name starts over
+  assert.equal(s.a.title, '');
+  applyEvent(s, ev('UserPromptSubmit', { prompt: 'y', title: 'Neu' }));
+  assert.equal(s.a.title, 'Neu');
+});

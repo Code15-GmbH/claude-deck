@@ -1,7 +1,7 @@
 // Key images as 144×144 SVG (the @2x size Stream Deck renders keys at). Layout and
 // colours follow the design canvas: label row with icon, project name (two lines),
 // profile badge bottom-left, age bottom-right.
-import { formatAge, shortProfile, wrapName } from './model.js';
+import { formatAge, shortProfile, wrapName, wrapTitle } from './model.js';
 
 const FONT = "-apple-system, 'Helvetica Neue', Helvetica, Arial, sans-serif";
 const MONO = "Menlo, 'SF Mono', Consolas, monospace";
@@ -26,6 +26,7 @@ const ICON = {
   chevron: '<path d="M9 5l7 7-7 7"/>',
   arrow: '<path d="M5 12h13"/><path d="M12 5l7 7-7 7"/>',
   screen: '<rect x="3" y="4" width="18" height="12" rx="2"/><path d="M8 20h8"/><path d="M12 16v4"/>',
+  camera: '<path d="M3 8a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/><path d="M16 10.5l5-3v9l-5-3"/>',
   plug: '<path d="M9 2v6"/><path d="M15 2v6"/><path d="M6 8h12v4a6 6 0 0 1-12 0z"/><path d="M12 18v4"/>',
 };
 
@@ -72,7 +73,11 @@ export function renderSession(entry, now = Date.now()) {
   return toDataUri(svg(
     base(st.bg, st.band) +
     label(st.label, st.labelColor, st.icon) +
-    nameLines(wrapName(entry.label || s.project, 13), st.fg) +
+    // the session's name as its terminal tab shows it, the project small above; without a name the project alone
+    (s.title
+      ? `<text x="12" y="46" font-family="${FONT}" font-size="10" font-weight="700" letter-spacing="0.4" fill="${st.fg}" opacity="0.8">${esc(wrapName(entry.label || s.project, 22)[0])}</text>` +
+        nameLines(wrapTitle(s.title, 16, 3), st.fg, 64, 14)
+      : nameLines(wrapName(entry.label || s.project, 13), st.fg)) +
     pill(shortProfile(s.profile), st.pillFill, st.pillText) +
     age(formatAge(now - (entry.since || now)), st.ageColor),
   ));
@@ -170,7 +175,7 @@ export function renderAlarm(on) {
   ));
 }
 
-const WALL_NAME = { auto: 'Automatik', liste: 'Liste', netz: 'Netz', tag: 'Tag' };
+const WALL_NAME = { auto: 'Automatik', liste: 'Liste', netz: 'Netz', tag: 'Tag', kameras: 'Kameras' };
 
 /** The wall key: which view the wall screen shows. A tap goes to the next one, holding goes back to automatic. */
 export function renderWall(view, connected = true) {
@@ -180,5 +185,16 @@ export function renderWall(view, connected = true) {
     label('Wand', C.grey, 'screen') +
     nameLines([connected ? WALL_NAME[view] || WALL_NAME.auto : 'offline'], connected ? C.text : C.grey) +
     `<text x="12" y="125" font-family="${FONT}" font-size="10" fill="${C.grey}">${auto ? 'schaltet selbst' : 'halten: Automatik'}</text>`,
+  ));
+}
+
+/** The camera key: a tap shows the Ring cameras on the wall, another tap goes back to automatic. */
+export function renderCameras(view, connected = true) {
+  const on = connected && view === 'kameras';
+  return toDataUri(svg(
+    base(C.panel, on ? C.blue : '') +
+    label('Kameras', C.grey, 'camera') +
+    nameLines([!connected ? 'offline' : on ? 'an der Wand' : 'zeigen'], connected ? C.text : C.grey) +
+    `<text x="12" y="125" font-family="${FONT}" font-size="10" fill="${C.grey}">${on ? 'Druck: zurück' : 'Ring live'}</text>`,
   ));
 }

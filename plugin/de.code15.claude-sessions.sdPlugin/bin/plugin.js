@@ -9377,6 +9377,21 @@ function wrapName(name, max = 13) {
   return lines.map((l) => l.replace(/\s+$/, ''));
 }
 
+/** Wraps a title at its words into at most `rows` lines of `max` characters; the last one ends with … when text is left. */
+function wrapTitle(title, max = 16, rows = 3) {
+  const words = String(title ?? '').trim().split(/\s+/).filter(Boolean).flatMap((w) => w.match(new RegExp(`.{1,${max}}`, 'gu')));
+  const lines = [];
+  let i = 0;
+  for (; i < words.length; i++) {
+    const last = lines.length - 1;
+    if (last >= 0 && `${lines[last]} ${words[i]}`.length <= max) lines[last] += ` ${words[i]}`;
+    else if (lines.length < rows) lines.push(words[i]);
+    else break;
+  }
+  if (i < words.length) lines[rows - 1] = lines[rows - 1].slice(0, max - 1).replace(/[\s.,:;-]+$/, '') + '…';
+  return lines;
+}
+
 /**
  * Distributes the list over `slots` keys. When the list does not fit, the last key of
  * every page becomes an overflow key ("+N weitere") that pages forward.
@@ -9426,6 +9441,7 @@ const ICON = {
   chevron: '<path d="M9 5l7 7-7 7"/>',
   arrow: '<path d="M5 12h13"/><path d="M12 5l7 7-7 7"/>',
   screen: '<rect x="3" y="4" width="18" height="12" rx="2"/><path d="M8 20h8"/><path d="M12 16v4"/>',
+  camera: '<path d="M3 8a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/><path d="M16 10.5l5-3v9l-5-3"/>',
   plug: '<path d="M9 2v6"/><path d="M15 2v6"/><path d="M6 8h12v4a6 6 0 0 1-12 0z"/><path d="M12 18v4"/>',
 };
 
@@ -9472,7 +9488,11 @@ function renderSession(entry, now = Date.now()) {
   return toDataUri(svg(
     base(st.bg, st.band) +
     label(st.label, st.labelColor, st.icon) +
-    nameLines(wrapName(entry.label || s.project, 13), st.fg) +
+    // the session's name as its terminal tab shows it, the project small above; without a name the project alone
+    (s.title
+      ? `<text x="12" y="46" font-family="${FONT}" font-size="10" font-weight="700" letter-spacing="0.4" fill="${st.fg}" opacity="0.8">${esc(wrapName(entry.label || s.project, 22)[0])}</text>` +
+        nameLines(wrapTitle(s.title, 16, 3), st.fg, 64, 14)
+      : nameLines(wrapName(entry.label || s.project, 13), st.fg)) +
     pill(shortProfile(s.profile), st.pillFill, st.pillText) +
     age(formatAge(now - (entry.since || now)), st.ageColor),
   ));
@@ -9570,7 +9590,7 @@ function renderAlarm(on) {
   ));
 }
 
-const WALL_NAME = { auto: 'Automatik', liste: 'Liste', netz: 'Netz', tag: 'Tag' };
+const WALL_NAME = { auto: 'Automatik', liste: 'Liste', netz: 'Netz', tag: 'Tag', kameras: 'Kameras' };
 
 /** The wall key: which view the wall screen shows. A tap goes to the next one, holding goes back to automatic. */
 function renderWall(view, connected = true) {
@@ -9580,6 +9600,17 @@ function renderWall(view, connected = true) {
     label('Wand', C.grey, 'screen') +
     nameLines([connected ? WALL_NAME[view] || WALL_NAME.auto : 'offline'], connected ? C.text : C.grey) +
     `<text x="12" y="125" font-family="${FONT}" font-size="10" fill="${C.grey}">${auto ? 'schaltet selbst' : 'halten: Automatik'}</text>`,
+  ));
+}
+
+/** The camera key: a tap shows the Ring cameras on the wall, another tap goes back to automatic. */
+function renderCameras(view, connected = true) {
+  const on = connected && view === 'kameras';
+  return toDataUri(svg(
+    base(C.panel, on ? C.blue : '') +
+    label('Kameras', C.grey, 'camera') +
+    nameLines([!connected ? 'offline' : on ? 'an der Wand' : 'zeigen'], connected ? C.text : C.grey) +
+    `<text x="12" y="125" font-family="${FONT}" font-size="10" fill="${C.grey}">${on ? 'Druck: zurück' : 'Ring live'}</text>`,
   ));
 }
 
@@ -9688,6 +9719,7 @@ class Board {
       }
       case 'alarm': img = renderAlarm(this.alarm); break;
       case 'wall': img = renderWall(this.client.wall, connected); break;
+      case 'cameras': img = renderCameras(this.client.wall, connected); break;
       default: return;
     }
     o.action.setImage(img).catch((e) => streamDeck.logger.warn(`setImage: ${e.message}`));
@@ -9861,6 +9893,13 @@ class WallView extends BoardAction {
   onKeyUp(ev) { return this.board.releaseWall(ev.action); }
 }
 
+class Cameras extends BoardAction {
+  manifestId = `${UUID}.cameras`;
+  onWillAppear(ev) { this.board.addOther(ev.action, 'cameras'); }
+  onWillDisappear(ev) { this.board.removeOther(ev.action.id); }
+  onKeyDown(ev) { return this.board.setWall({ toggle: 'kameras' }, ev.action); }
+}
+
 // Client for the local claude-deck server (../claude-deck): subscribes to the SSE
 // stream for live session state and calls /api/focus, /api/ack, /api/answer and /api/wall on key presses.
 // Port and view token come from ~/.claude-deck/config.json (re-read on every connect).
@@ -9977,7 +10016,7 @@ class DeckClient extends EventEmitter$1 {
 const client = new DeckClient();
 const board = new Board(client);
 
-for (const Action of [SessionSlot, NextUrgent, Overview, ProfileFilter, Page, Alarm, WallView]) {
+for (const Action of [SessionSlot, NextUrgent, Overview, ProfileFilter, Page, Alarm, WallView, Cameras]) {
   streamDeck.actions.registerAction(new Action(board));
 }
 

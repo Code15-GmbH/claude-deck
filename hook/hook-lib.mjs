@@ -98,6 +98,7 @@ export function buildEvent(input, { proc = { pid: null, tty: '' }, env = process
       itermSession: (env.ITERM_SESSION_ID || '').split(':')[1] || '',
       tty: proc.tty,
       tmux: env.TMUX_PANE || '',
+      ...(env.HC_TERMINAL_ID ? { herdr: env.HC_TERMINAL_ID } : {}), // a terminal of Herdr, e.g. "t5"
     },
     title: event === 'UserPromptSubmit' || event === 'Stop' || event === 'SessionStart' ? aiTitle(input.transcript_path) : '',
   };

@@ -82,3 +82,51 @@ test('answerSession types the answer into the iTerm2 session', async () => {
   answer(null, 'odd');
   assert.deepEqual(await answerSession(s, 'deny'), { ok: false, reason: 'osascript-failed' });
 });
+
+test('Herdr session: shows its terminal in the Herdr window and brings Herdr to the front', async () => {
+  const s = { term: { program: 'ghostty', herdr: 't5', itermSession: 'ignored' } };
+  answer(null, '{"ok":true}'); answer(null, '{"onscreen":true}'); answer(null, '');
+  assert.deepEqual(await focusSession(s), { ok: true, reason: 'herdr' });
+  const [cmd, args] = cp.execFile.mock.calls[0];
+  assert.match(cmd, /herdr-app$/);
+  assert.deepEqual(args, ['do', 'agent.focus', '--terminal', 't5']);
+  assert.match(cp.execFile.mock.calls[1][0], /\.bin\/spaces$/);
+  assert.deepEqual(cp.execFile.mock.calls[1][1], ['--onscreen', 'dev.herdr.app']);
+  assert.equal(cp.execFile.mock.calls[2][0], 'osascript');
+  assert.match(cp.execFile.mock.calls[2][1][1], /dev\.herdr\.app/);
+
+  // the link in ~/.local/bin is missing: the app bundle answers; the helper is missing: plain activate
+  cp.execFile.mockReset();
+  answer(new Error('spawn herdr-app ENOENT')); answer(null, '{"ok":true}'); answer(new Error('ENOENT')); answer(null, '');
+  assert.deepEqual(await focusSession(s), { ok: true, reason: 'herdr' });
+  assert.match(cp.execFile.mock.calls[1][0], /Herdr\.app/);
+  assert.equal(cp.execFile.mock.calls[3][0], 'osascript');
+});
+
+test('Herdr on another desktop: the window is minimized and reopened, which takes the desktop along', async () => {
+  const s = { term: { herdr: 't5' } };
+  answer(null, '{"ok":true}'); answer(null, '{"onscreen":false}'); answer(null, '{"ok":true}'); answer(null, '');
+  assert.deepEqual(await focusSession(s, { pause: 0 }), { ok: true, reason: 'herdr' });
+  assert.deepEqual(cp.execFile.mock.calls[2][1], ['do', 'window.minimize']);
+  assert.deepEqual(cp.execFile.mock.calls[3].slice(0, 2), ['open', ['-b', 'dev.herdr.app']]);
+  answer(null, '{"ok":true}'); answer(null, '{"onscreen":false}'); answer(null, ''); answer(new Error('nope'), '', '');
+  assert.deepEqual(await focusSession(s, { pause: 0 }), { ok: false, reason: 'nope' });
+  answer(null, '{"ok":true}'); answer(null, '{"onscreen":false}'); answer(null, ''); answer(new Error(''), '', '');
+  assert.deepEqual(await focusSession(s, { pause: 0 }), { ok: false, reason: 'open-failed' });
+});
+
+test('Herdr failures are mapped to reasons', async () => {
+  const s = { term: { herdr: 't9' } };
+  answer(new Error('exit 1'), '{"error":"no running terminal \\"t9\\""}');
+  assert.deepEqual(await focusSession(s), { ok: false, reason: 'tab-closed' });
+  answer(new Error('ENOENT')); answer(new Error('ENOENT'));
+  assert.deepEqual(await focusSession(s), { ok: false, reason: 'herdr-not-installed' });
+  answer(new Error('exit 1'), '{"error":"no window"}');
+  assert.deepEqual(await focusSession(s), { ok: false, reason: 'no window' });
+  answer(new Error('exit 1'), 'plain');
+  assert.deepEqual(await focusSession(s), { ok: false, reason: 'exit 1' });
+  answer(null, '{"ok":true}'); answer(null, '{"onscreen":true}'); answer(new Error('x'), '', 'not allowed');
+  assert.deepEqual(await focusSession(s), { ok: false, reason: 'not allowed' });
+  answer(null, '{"ok":true}'); answer(null, '{"onscreen":true}'); answer(new Error(''), '', '');
+  assert.deepEqual(await focusSession(s), { ok: false, reason: 'osascript-failed' });
+});

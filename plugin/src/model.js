@@ -118,6 +118,21 @@ export function wrapName(name, max = 13) {
   return lines.map((l) => l.replace(/\s+$/, ''));
 }
 
+/** Wraps a title at its words into at most `rows` lines of `max` characters; the last one ends with … when text is left. */
+export function wrapTitle(title, max = 16, rows = 3) {
+  const words = String(title ?? '').trim().split(/\s+/).filter(Boolean).flatMap((w) => w.match(new RegExp(`.{1,${max}}`, 'gu')));
+  const lines = [];
+  let i = 0;
+  for (; i < words.length; i++) {
+    const last = lines.length - 1;
+    if (last >= 0 && `${lines[last]} ${words[i]}`.length <= max) lines[last] += ` ${words[i]}`;
+    else if (lines.length < rows) lines.push(words[i]);
+    else break;
+  }
+  if (i < words.length) lines[rows - 1] = lines[rows - 1].slice(0, max - 1).replace(/[\s.,:;-]+$/, '') + '…';
+  return lines;
+}
+
 /**
  * Distributes the list over `slots` keys. When the list does not fit, the last key of
  * every page becomes an overflow key ("+N weitere") that pages forward.

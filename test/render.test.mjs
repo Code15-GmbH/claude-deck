@@ -97,3 +97,18 @@ test('renderWall names the view and says how to get back to automatic', () => {
   assert.ok(off.includes('>offline<') && !off.includes(`height="6" fill="${R.C.blue}"`));
   assert.ok(decode(R.renderWall()).includes('>Automatik<'));
 });
+
+test('renderCameras says whether the cameras are on the wall', () => {
+  assert.ok(decode(R.renderCameras('auto')).includes('>zeigen<'));
+  const on = decode(R.renderCameras('kameras'));
+  assert.ok(on.includes('>an der Wand<') && on.includes('Druck: zurück'));
+  assert.ok(decode(R.renderCameras('kameras', false)).includes('>offline<'));
+  assert.match(decode(R.renderCameras()), /kameras/i);
+  assert.ok(decode(R.renderWall('kameras')).includes('>Kameras<'));
+});
+
+test('renderSession shows the session name with the project small above it', () => {
+  const svg = decode(R.renderSession(entry('working', { session: { project: 'mein-projekt', profile: 'main', title: 'Meta Ads prüfen und auswerten' } })));
+  assert.ok(svg.includes('>mein-projekt<') && svg.includes('>Meta Ads prüfen<') && svg.includes('>und auswerten<'));
+  assert.ok(decode(R.renderSession(entry('working'))).includes('font-size="15"')); // no name: the project in large
+});

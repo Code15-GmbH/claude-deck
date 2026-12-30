@@ -129,3 +129,12 @@ test('visibleSessions falls back to "?" and "main" for missing project and profi
   assert.deepEqual(list.map((e) => e.label), ['? #1', '? #2']); // grey: newest (y) first; equal start times keep list order
   assert.deepEqual(profilesOf([{ status: 'idle' }]), ['main']);
 });
+
+test('wrapTitle wraps at words and marks what does not fit', async () => {
+  const { wrapTitle } = await import('../plugin/src/model.js');
+  assert.deepEqual(wrapTitle('Meta Ads'), ['Meta Ads']);
+  assert.deepEqual(wrapTitle('Subagent-Visualisierung und Session-Status', 16, 3), ['Subagent-Visuali', 'sierung und', 'Session-Status']);
+  assert.deepEqual(wrapTitle('eins zwei drei vier fünf sechs sieben acht', 9, 2), ['eins zwei', 'drei vie…']);
+  assert.deepEqual(wrapTitle(''), []);
+  assert.deepEqual(wrapTitle(undefined), []);
+});

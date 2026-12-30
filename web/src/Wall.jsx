@@ -1,5 +1,6 @@
-import { useMemo } from 'react';
-import { activity, ago, profileOf, projectOf, shortSpan, stalled, usageBars, wall as wallModel, wallLayout, wallSessions, WALL_LABEL, warnings } from './lib.js';
+import { useMemo, useState } from 'react';
+import { activity, ago, profileOf, projectOf, ringAlert, shortSpan, stalled, usageBars, wall as wallModel, wallLayout, wallSessions, WALL_LABEL, warnings } from './lib.js';
+import { Cameras, RingOverlay } from './Ring.jsx';
 import Network from './Network.jsx';
 import Day from './Day.jsx';
 
@@ -75,6 +76,9 @@ export default function Wall({ snap, now, clock, live, connecting, minimal, apiK
   const layout = wallLayout(view, m);
   const bars = usageBars(snap?.usage);
   const warn = warnings(sessions, now).slice(0, 3);
+  // the doorbell rang or something moved: the camera opens over whatever the wall shows
+  const alert = ringAlert(snap?.ring, now);
+  const [closed, setClosed] = useState(0); // the alert that was tapped away
 
   return (
     <div className="wall">
@@ -90,9 +94,12 @@ export default function Wall({ snap, now, clock, live, connecting, minimal, apiK
         <span className="wclock">{clock}</span>
       </header>
 
-      {layout === 'tag' ? <div className="wstage"><Day apiKey={apiKey} now={now} usage={snap?.usage} /></div>
+      {layout === 'kameras' ? <div className="wstage"><Cameras ring={snap?.ring} apiKey={apiKey} /></div>
+        : layout === 'tag' ? <div className="wstage"><Day apiKey={apiKey} now={now} usage={snap?.usage} /></div>
         : layout === 'netz' ? <div className="wstage"><Network sessions={sessions} now={now} minimal={minimal} onFocus={onFocus} onAnswer={onAnswer} canAnswer={canAnswer} wall numbers={m.num} /></div>
         : <List m={m} now={now} minimal={minimal} />}
+
+      {alert && layout !== 'kameras' && closed !== alert.at && <RingOverlay alert={alert} apiKey={apiKey} onClose={() => setClosed(alert.at)} />}
 
       <footer className="wfoot">
         {bars.length > 0 && <span className="wfoot-head">TOKENS 5 H</span>}

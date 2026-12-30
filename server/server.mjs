@@ -10,6 +10,9 @@
 //   POST /api/answer   answer a permission prompt (?key=<viewToken>&control=<controlToken>, {id, answer: allow|deny});
 //                      only with "allowAnswers": true in the config
 //   POST /api/wall     set what the wall screen shows (?key=<viewToken>, {view: auto|liste|netz|tag} or {next: true})
+//   POST /api/ring     the Ring bridge reports cameras, doorbell and motion (Authorization: Bearer <ingestToken>)
+//   GET  /api/ring/stream/<id>, /api/ring/snapshot/<id>   live picture and still of a camera, passed on
+//                      from the bridge on 127.0.0.1 (?key=<viewToken>)
 //   GET  /api/health   {ok:true}
 //   GET  /*            the React dashboard (web/dist)
 //
@@ -32,6 +35,7 @@ import { createHistory } from './history.mjs';
 import { locateAll, ensureHelper } from './locate.mjs';
 import { answerSession, focusSession } from './focus.mjs';
 import { requestedWall, WALL_VIEWS } from './wall.mjs';
+import { applyRing, newRing } from './ring.mjs';
 import { visibleSessions } from '../plugin/src/model.js';
 import os from 'node:os';
 
@@ -126,6 +130,7 @@ export function createDeck({
   // --- state -----------------------------------------------------------------
   let sessions = {};
   let wall = 'auto'; // what the wall screen shows, see wall.mjs
+  const ring = newRing(); // Ring cameras and the newest doorbell or motion, see ring.mjs; not saved
   try {
     const saved = JSON.parse(fs.readFileSync(statePath, 'utf8'));
     sessions = saved.sessions || {};
@@ -152,7 +157,7 @@ export function createDeck({
   const snapshot = () => {
     const list = Object.values(sessions);
     return {
-      version, now: Date.now(), currentDesktop, usage, answers: Boolean(cfg.allowAnswers), wall, build: build(),
+      version, now: Date.now(), currentDesktop, usage, answers: Boolean(cfg.allowAnswers), wall, ring, build: build(),
       // session ids in the order of the Stream Deck keys: the wall numbers its sessions by it
       order: visibleSessions(list).map((e) => e.session.id),
       sessions: list,
@@ -211,6 +216,8 @@ export function createDeck({
       for (const s of still) {
         const loc = locations.get(s.id);
         if (JSON.stringify(loc) !== JSON.stringify(s.location)) { s.location = loc; dirty = true; }
+        // the session is called what its tab in iTerm2 or Herdr is called
+        if (loc?.name && (s.title !== loc.name || s.termTitle !== loc.name)) { s.title = s.termTitle = loc.name; dirty = true; }
       }
       if (JSON.stringify(cur) !== JSON.stringify(currentDesktop)) { currentDesktop = cur; dirty = true; }
       if (dirty) changed();
@@ -234,6 +241,16 @@ export function createDeck({
   const scheduleRefresh = () => { clearTimeout(refreshSoon); refreshSoon = setTimeout(refresh, refreshDelay); };
 
   // --- http --------------------------------------------------------------------
+  // A camera picture comes from the Ring bridge, which only listens on this Mac.
+  function passOn(req, res, target) {
+    const up = http.get({ host: '127.0.0.1', port: Number(cfg.ringPort) || 4778, path: target }, (from) => {
+      res.writeHead(from.statusCode, { 'Content-Type': from.headers['content-type'] || 'application/octet-stream', 'Cache-Control': 'no-store' });
+      from.pipe(res);
+    });
+    up.on('error', () => { if (res.headersSent) res.end(); else send(res, 502, { error: 'ring bridge not running' }); });
+    res.on('close', () => up.destroy()); // the viewer left: the bridge ends the call
+  }
+
   const server = http.createServer(async (req, res) => {
     const url = new URL(req.url, 'http://x');
     const p = url.pathname;
@@ -253,8 +270,17 @@ export function createDeck({
         return send(res, 204, '');
       }
 
+      if (p === '/api/ring' && req.method === 'POST') {
+        const token = (req.headers.authorization || '').replace(/^Bearer\s+/i, '');
+        if (!safeEqual(token, cfg.ingestToken)) return send(res, 401, { error: 'unauthorized' });
+        if (applyRing(ring, JSON.parse(await readBody(req)))) changed();
+        return send(res, 204, '');
+      }
+
       if (p.startsWith('/api/')) {
         if (!safeEqual(viewKey(req, url), cfg.viewToken)) return send(res, 401, { error: 'unauthorized' });
+        const cam = p.match(/^\/api\/ring\/(stream|snapshot)\/([\w-]+)$/);
+        if (cam) return passOn(req, res, `/${cam[1]}/${cam[2]}`);
         if (p === '/api/state') return send(res, 200, snapshot());
         if (p === '/api/stream') {
           res.writeHead(200, { 'Content-Type': 'text/event-stream', 'Cache-Control': 'no-store', Connection: 'keep-alive', 'X-Accel-Buffering': 'no' });

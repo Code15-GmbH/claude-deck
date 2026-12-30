@@ -44,20 +44,38 @@ tell application "iTerm2"
     repeat with t in tabs of w
       set tabNo to tabNo + 1
       repeat with s in sessions of t
-        set out to out & (id of w) & TB & tabNo & TB & (unique id of s) & TB & (tty of s) & TB & (name of w) & linefeed
+        set out to out & (id of w) & TB & tabNo & TB & (unique id of s) & TB & (tty of s) & TB & (name of w) & TB & (name of s) & linefeed
       end repeat
     end repeat
   end repeat
   return out
 end tell`;
 
+/**
+ * The session's name as the terminal shows it, '' when the tab shows no name of its own: iTerm2
+ * appends the running program ("Meta Ads (claude)"), Claude Code may put a mark in front.
+ */
+export function sessionName(raw) {
+  const name = String(raw || '').replace(/\s*\([^()]*\)\s*$/, '').replace(/^[^\p{L}\p{N}]+/u, '').trim();
+  return !name || /^(claude( code)?|-?(zsh|bash|fish|sh))$/i.test(name) || /^\S+@\S+:/.test(name) ? '' : name;
+}
+
+// Herdr knows the title of each of its terminals (`hc get t5`) and where it sits ("dinnito / 1").
+const HC = path.join(process.env.HOME || '', '.local', 'bin', 'herdr-core');
+async function herdrTerminal(id) {
+  try {
+    const t = JSON.parse(await run(HC, ['get', id, '--json']));
+    return { name: sessionName(t.title), where: String(t.labels?.where || '') };
+  } catch { return null; }
+}
+
 async function itermSessions() {
   const out = await run('osascript', ['-e', ITERM_SCRIPT]);
   if (!out.trim()) return null; // iTerm not running or AppleScript failed -> unknown, not "closed"
   const map = new Map();
   for (const line of out.split('\n')) {
-    const [windowId, tab, uuid, tty, windowTitle] = line.split('\t');
-    if (uuid) map.set(uuid, { windowId: Number(windowId), tab: Number(tab), tty: tty?.replace('/dev/', ''), windowTitle: (windowTitle || '').trim() });
+    const [windowId, tab, uuid, tty, windowTitle, name] = line.split('\t');
+    if (uuid) map.set(uuid, { windowId: Number(windowId), tab: Number(tab), tty: tty?.replace('/dev/', ''), windowTitle: (windowTitle || '').trim(), name: sessionName(name) });
   }
   return map;
 }
@@ -68,7 +86,7 @@ async function spacesFor(windowIds) {
 }
 
 const APP_NAMES = { 'iTerm.app': 'iTerm', Apple_Terminal: 'Terminal', vscode: 'VS Code', WarpTerminal: 'Warp', ghostty: 'Ghostty' };
-export const appName = (term) => (term?.cursor ? 'Cursor' : APP_NAMES[term?.program] || term?.program || '');
+export const appName = (term) => (term?.herdr ? 'Herdr' : term?.cursor ? 'Cursor' : APP_NAMES[term?.program] || term?.program || '');
 
 /** Resolves locations for many sessions at once (one AppleScript + one helper call). */
 export async function locateAll(sessions) {
@@ -81,12 +99,19 @@ export async function locateAll(sessions) {
   const spaces = await spacesFor(windowIds);
   for (const s of sessions) {
     const loc = { app: appName(s.term), tty: s.term?.tty || '' };
+    if (s.term?.herdr) {
+      loc.tab = s.term.herdr; // Herdr's own name of the terminal: "t5"
+      const t = await herdrTerminal(s.term.herdr);
+      if (t?.name) loc.name = t.name;
+      if (t?.where) loc.windowTitle = t.where;
+    }
     const hit = s.term?.itermSession && map.get(s.term.itermSession);
     if (hit) {
       loc.tty = hit.tty || loc.tty;
       loc.tab = hit.tab;
       loc.windowId = hit.windowId;
       loc.windowTitle = hit.windowTitle;
+      if (hit.name) loc.name = hit.name;
       loc.desktop = spaces.windows?.[String(hit.windowId)] || '';
     } else if (s.term?.itermSession && known) {
       loc.gone = true; // iTerm session no longer exists (tab closed)

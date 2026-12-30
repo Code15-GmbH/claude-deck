@@ -75,12 +75,12 @@ export function applyEvent(sessions, ev) {
   if (ev.pid) s.pid = ev.pid;
   if (ev.transcript) s.transcript = ev.transcript;
   if (ev.term && Object.keys(ev.term).length) s.term = ev.term;
-  if (ev.title) s.title = clip(ev.title, 120);
+  if (ev.title && !s.termTitle) s.title = clip(ev.title, 120); // the name its terminal tab shows wins (server.mjs)
   s.updatedAt = ts;
 
   switch (ev.event) {
     case 'SessionStart':
-      if (ev.source === 'clear') { s.prompt = ''; s.lastMessage = ''; s.title = ev.title ? s.title : ''; }
+      if (ev.source === 'clear') { s.prompt = ''; s.lastMessage = ''; s.termTitle = ''; s.title = ev.title ? clip(ev.title, 120) : ''; }
       if (ev.source !== 'compact' && s.status !== 'working') s.status = 'idle';
       s.endedAt = null;
       break;

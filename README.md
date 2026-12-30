@@ -31,7 +31,8 @@ Nothing leaves the machine: hooks post to `127.0.0.1`, the dashboard is served i
 
 ## Requirements
 
-- macOS with iTerm2 (jumping to a session works for iTerm2; other terminals only get their app activated)
+- for the Ring cameras: `ffmpeg` (`brew install ffmpeg`) and a Ring account
+- macOS with iTerm2 (jumping to a session works for iTerm2 and for Herdr, which shows the session's space, tab and pane; other terminals only get their app activated)
 - Node.js 24 or newer (the Stream Deck plugin itself runs on the Node 20 runtime bundled with the Stream Deck app)
 - For the Stream Deck part: Stream Deck app 7.1 or newer and `npm install -g @elgato/cli`
 - Optional: `swiftc` (Xcode command line tools) for desktop names such as "Desktop 5 · Display 2"
@@ -161,6 +162,19 @@ sudo reboot
 The script is `web/public/pi-kiosk.sh`; run it again with another link to change what the screen shows.
 
 The first access from another device may trigger the macOS firewall prompt for `node`.
+
+### Session names
+
+A session is called what its tab is called in iTerm2 or Herdr (Claude Code names the tab after the conversation). The dashboard and the Stream Deck keys show that name, with the project small above it on a key; a session without a named tab shows its project.
+
+### Ring cameras
+
+`npm run ring:login` asks once for the Ring account (email, password, 2FA code) and keeps a token in `~/.claude-deck/ring.json`. The bridge (`npm run ring`, or the LaunchAgent in `scripts/de.code15.claude-deck-ring.plist`) then tells the deck server which cameras there are and when the doorbell rings or something moves:
+
+- the wall opens the live picture by itself: large for 90 seconds when the doorbell rings, in a corner for 45 seconds on motion. A tap closes it.
+- the wall view `kameras` shows every camera live. The Stream Deck key "Kameras" switches it on, a second press goes back to automatic (`POST /api/wall {toggle: "kameras"}`).
+
+The bridge uses [ring-client-api](https://github.com/dgreif/ring), an unofficial client of Ring's private interface: an update on Ring's side can break it. Pictures go through the deck server (`/api/ring/stream/<id>`, `/api/ring/snapshot/<id>`, with the view key); the bridge itself only listens on 127.0.0.1 (`ringPort`, default 4778). Ring ends a live call after some minutes, the picture then starts again.
 
 ## Answering permission prompts
 
