@@ -1,6 +1,6 @@
 import { test } from 'vitest';
 import assert from 'node:assert/strict';
-import { acknowledge, applyEvent, board, displayState, prune } from '../server/store.mjs';
+import { acknowledge, applyEvent, BACKGROUND_GRACE_MS, board, displayState, needsYou, prune, settle } from '../server/store.mjs';
 
 const ev = (event, extra = {}) => ({ event, sessionId: 'a', cwd: '/x/figoca', profile: 'planni', ts: 1000, ...extra });
 
@@ -220,4 +220,49 @@ test('a turn started by the harness keeps the user\'s task on display', () => {
   applyEvent(s, ev('UserPromptSubmit', { prompt: ' <agent-message from="x"> report' }));
   assert.equal(s.a.prompt, 'bau das');
   assert.equal(s.a.turns, 3);
+});
+
+test('a turn that ends while helpers still run stays working until they have reported', () => {
+  const s = {};
+  applyEvent(s, ev('UserPromptSubmit', { prompt: 'Prüf alle Seiten', ts: 2000 }));
+  applyEvent(s, ev('Stop', { lastMessage: 'Drei Helfer laufen.', helpers: 3, ts: 3000 }));
+  assert.equal(s.a.status, 'working');
+  assert.equal(s.a.background, true);
+  assert.equal(s.a.lastMessage, 'Drei Helfer laufen.');
+  assert.equal(s.a.finishedAt, 3000);
+  assert.equal(s.a.attentionAt, null); // nothing for you yet
+  assert.equal(needsYou(s.a), false);
+  assert.equal(displayState(s.a), 'working');
+  // a helper reports: the harness starts a turn, the task stays, and its end is the real end
+  applyEvent(s, ev('UserPromptSubmit', { prompt: '<task-notification>…', ts: 4000 }));
+  assert.equal(s.a.background, false);
+  assert.equal(s.a.prompt, 'Prüf alle Seiten');
+  applyEvent(s, ev('Stop', { lastMessage: 'Alles geprüft.', helpers: 0, ts: 5000 }));
+  assert.equal(s.a.status, 'done');
+  assert.equal(s.a.attentionAt, 5000);
+});
+
+test('a question is shown even while helpers run', () => {
+  const s = {};
+  applyEvent(s, ev('UserPromptSubmit', { prompt: 'x', ts: 2000 }));
+  applyEvent(s, ev('Stop', { helpers: 2, asks: true, ts: 3000 }));
+  assert.equal(displayState(s.a), 'asks');
+  assert.equal(s.a.background, false);
+});
+
+test('settle: helpers that never report back end the wait after the grace time', () => {
+  const s = {};
+  applyEvent(s, ev('UserPromptSubmit', { prompt: 'x', ts: 2000 }));
+  assert.equal(settle(s.a, 9e9), false); // an ordinary working session is left alone
+  applyEvent(s, ev('Stop', { helpers: 1, ts: 3000 }));
+  s.a.subagents = [{ id: 'h' }];
+  assert.equal(settle(s.a, 9e9), false); // a helper still runs
+  s.a.subagents = [];
+  s.a.activityAt = 10_000;
+  assert.equal(settle(s.a, 10_000 + BACKGROUND_GRACE_MS - 1), false);
+  assert.equal(settle(s.a, 10_000 + BACKGROUND_GRACE_MS), true);
+  assert.equal(s.a.status, 'done');
+  assert.equal(s.a.background, false);
+  assert.equal(s.a.attentionAt, 10_000 + BACKGROUND_GRACE_MS);
+  assert.equal(settle(s.a), false);
 });

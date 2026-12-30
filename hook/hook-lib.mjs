@@ -69,6 +69,16 @@ export function target(env = process.env) {
   return { url: `http://127.0.0.1:${cfg.port || 4777}/api/event`, token: cfg.ingestToken };
 }
 
+// Background work that wakes the session again when it is finished. Shells and monitors may run
+// for ever and teammates idle between messages, so they do not count.
+const HELPER_TYPES = new Set(['subagent', 'workflow']);
+const OVER = /^(completed|failed|killed|stopped|cancelled|canceled|done|error)$/i;
+/** How many helpers still run, from the Stop hook's background_tasks; undefined when the hook does not say. */
+export function runningHelpers(tasks) {
+  if (!Array.isArray(tasks)) return undefined;
+  return tasks.filter((t) => HELPER_TYPES.has(t?.type) && !OVER.test(t?.status || '')).length;
+}
+
 /** Turns the hook JSON from stdin into the event the server expects (null when it is not one). */
 export function buildEvent(input, { proc = { pid: null, tty: '' }, env = process.env, now = Date.now(), cwd = process.cwd() } = {}) {
   const event = input?.hook_event_name;
@@ -95,6 +105,8 @@ export function buildEvent(input, { proc = { pid: null, tty: '' }, env = process
   if (event === 'Stop') {
     ev.lastMessage = clip(input.last_assistant_message, 400);
     ev.asks = endsWithQuestion(input.last_assistant_message); // the clipped text has lost its end
+    const helpers = runningHelpers(input.background_tasks);
+    if (helpers !== undefined) ev.helpers = helpers; // subagents still at work: the session is not finished
     if (input.context_window?.context_window_size) ev.contextWindow = input.context_window.context_window_size;
   }
   if (event === 'Notification') { ev.notificationType = input.notification_type || ''; ev.message = clip(input.message, 200); }

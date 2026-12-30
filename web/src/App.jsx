@@ -173,7 +173,7 @@ function Strip({ s, now, compact, onAck, answers }) {
           <span className="title">{s.title || (MINIMAL ? '' : s.prompt) || 'ohne Titel'}</span>
         </div>
         {!MINIMAL && s.status === 'waiting' && (s.tool?.state === 'ask' ? <div className="line reason"><b>Will</b>{doing}{s.tool.detail && s.tool.detail !== s.tool.label ? ` · ${s.tool.detail}` : ''}</div> : s.waitingReason && <div className="line reason">{s.waitingReason}</div>)}
-        {!MINIMAL && s.status === 'working' && doing && <div className="line doing"><b>Gerade</b>{doing}{s.subagents?.length ? ` · ${s.subagents.length} Helfer` : ''}</div>}
+        {!MINIMAL && s.status === 'working' && doing && <div className="line doing"><b>Gerade</b>{doing}{!s.background && s.subagents?.length ? ` · ${s.subagents.length} Helfer` : ''}</div>}
         {!MINIMAL && s.prompt && <div className="line"><b>Auftrag</b>{s.prompt}</div>}
         {!MINIMAL && s.status === 'done' && s.lastMessage && <div className="line result"><b>Ergebnis</b>{s.lastMessage}</div>}
       </div>

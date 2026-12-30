@@ -53,6 +53,7 @@ export function when(s, now) {
   if (s.status === 'done') return s.asks && !s.ackedAt ? `fragt ${ago(since).replace('vor ', 'seit ')}` : `fertig ${ago(since)}`;
   if (stalled(s, now)) return `still seit ${span(now - s.activityAt)}`;
   if (s.status === 'waiting') return `wartet ${ago(since).replace('vor ', 'seit ')}`;
+  if (s.status === 'working' && s.background) return `wartet auf Helfer seit ${span(now - (s.finishedAt || s.updatedAt))}`;
   if (s.status === 'working') return `läuft seit ${span(now - (s.turnStartedAt || s.updatedAt))}`;
   if (s.status === 'ended') return `beendet ${ago(now - (s.endedAt || s.updatedAt))}`;
   return `offen seit ${span(now - s.startedAt)}`;
@@ -92,9 +93,14 @@ export function urgency(s, now) {
   return age > 30 * 60e3 ? 3 : age > 10 * 60e3 ? 2 : age > 2 * 60e3 ? 1 : 0;
 }
 
+/** "wartet auf 2 Helfer" for a session whose own turn is over while its helpers still run. */
+export const helpers = (s) => { const n = s.subagents?.length || 0; return n ? `wartet auf ${n} Helfer` : 'wartet auf Helfer'; };
+
 const TOOL = { Bash: 'Shell:', Read: 'liest', Edit: 'bearbeitet', MultiEdit: 'bearbeitet', Write: 'schreibt', NotebookEdit: 'bearbeitet', Grep: 'sucht', Glob: 'sucht', Agent: 'Helfer:', Task: 'Helfer:', WebFetch: 'lädt', WebSearch: 'recherchiert', Skill: 'Skill:' };
 /** What a working or waiting session is on: "Shell: Run tests", "bearbeitet store.mjs". */
 export function activity(s) {
+  // its own turn is over: the helpers it started are what is going on
+  if (s.status === 'working' && s.background) return helpers(s);
   const t = s.tool;
   if (!t || (s.status !== 'working' && s.status !== 'waiting')) return '';
   const name = TOOL[t.name] || (t.name.startsWith('mcp__') ? `${t.name.split('__').slice(1).join(' ')}:` : `${t.name}:`);
@@ -161,7 +167,9 @@ export function timeline(history, to) {
 
 const GAP = 0.7; // free slots between two projects on the ring
 const PROJECT_RINGS = [0.42, 0.56, 0.3, 0.66]; // distances of a project from the hub, in order of preference
-const SUB_ANGLES = [25, -25, 55, -55, 80, -80].map((d) => (d * Math.PI) / 180);
+export const SUB_MAX = 6; // helpers drawn per session; the last one says how many more there are
+/** What a helper's label says: its task, else its kind. */
+export const subLabel = (a, minimal = false) => (!minimal && a.description) || a.type || 'Helfer';
 const STAGGER_FROM = 9; // from this many agents on, neighbours alternate between two rings
 
 /**
@@ -201,11 +209,18 @@ export function network(sessions, { width, height, em = 16, labelEm = 12 }) {
       // ring everywhere, where a label beside the dot would run into the outer neighbour
       const side = !inner && cos > 0.6 ? 'right' : !inner && cos < -0.6 ? 'left' : Math.sin(angle) < 0 ? 'top' : 'bottom';
       const pos = point(angle, inner ? 0.74 : 1);
-      // running subagents fan out on the side of the dot that the label leaves free
-      const away = { right: Math.PI, left: 0, top: Math.PI / 2, bottom: -Math.PI / 2 }[side];
-      const subs = (s.subagents || []).slice(0, SUB_ANGLES.length).map((a, i) => ({
-        ...a, x: Math.round(pos.x + Math.cos(away + SUB_ANGLES[i]) * em * 2), y: Math.round(pos.y + Math.sin(away + SUB_ANGLES[i]) * em * 2),
-      }));
+      // running subagents stand in a column on the side of the dot that the label leaves free,
+      // each with its own label pointing further away
+      const all = s.subagents || [];
+      const shown = all.slice(0, SUB_MAX);
+      const subs = shown.map((a, i) => {
+        const more = i === shown.length - 1 ? all.length - shown.length : 0;
+        if (side === 'right' || side === 'left') {
+          const dir = side === 'right' ? -1 : 1;
+          return { ...a, more, label: dir < 0 ? 'left' : 'right', x: Math.round(pos.x + dir * em * 2.6), y: Math.round(pos.y + (i - (shown.length - 1) / 2) * em * 1.3) };
+        }
+        return { ...a, more, label: 'right', x: pos.x, y: Math.round(pos.y + (side === 'top' ? 1 : -1) * em * (2.1 + i * 1.3)) };
+      });
       agents.push({ id: s.id, s, project: name, state: stateOf(s), side, ...pos, subs });
     });
     at += sector;

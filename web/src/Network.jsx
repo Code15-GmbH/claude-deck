@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { activity, contextOf, gitBadges, network, profileOf, stalled, STATUS_LABEL, tokens, urgency, when, where, zoomAt } from './lib.js';
+import { activity, contextOf, gitBadges, network, profileOf, stalled, STATUS_LABEL, subLabel, tokens, urgency, when, where, zoomAt } from './lib.js';
 
 // Network view: hub -> projects -> sessions. The layout comes from lib.js (network());
 // this file only measures the stage and draws it. Zoom: mouse wheel or pinch, drag to move.
@@ -41,11 +41,11 @@ function Detail({ s, state, now, minimal, onFocus, onAnswer, canAnswer, onClose 
         {c && <span className={c.pct >= 80 ? 'warn' : ''}>Kontext {tokens(c.tokens)}{c.pct !== null ? ` (${c.pct} %)` : ''}</span>}
       </div>
       {gitBadges(s).length > 0 && <div className="marks">{gitBadges(s).map((m) => <span key={m.text} className={`mark ${m.kind}`}>{m.text}</span>)}</div>}
-      {!minimal && doing && <p className={s.status === 'waiting' ? 'reason' : ''}><b>{s.status === 'waiting' ? 'Will' : 'Gerade'}</b>{doing}{s.tool.detail && s.tool.detail !== s.tool.label ? <code className="net-cmd">{s.tool.detail}</code> : null}</p>}
+      {!minimal && doing && <p className={s.status === 'waiting' ? 'reason' : ''}><b>{s.status === 'waiting' ? 'Will' : 'Gerade'}</b>{doing}{!s.background && s.tool?.detail && s.tool.detail !== s.tool.label ? <code className="net-cmd">{s.tool.detail}</code> : null}</p>}
       {s.subagents?.length > 0 && <p><b>Helfer</b>{s.subagents.map((a) => [a.type, minimal ? '' : a.description].filter(Boolean).join(': ') || 'Helfer').join(' · ')}</p>}
       {!minimal && s.status === 'waiting' && !doing && s.waitingReason && <p className="reason">{s.waitingReason}</p>}
       {!minimal && s.prompt && <p><b>Auftrag</b>{s.prompt}</p>}
-      {!minimal && s.status !== 'working' && s.lastMessage && <p><b>Ergebnis</b>{s.lastMessage}</p>}
+      {!minimal && (s.status !== 'working' || s.background) && s.lastMessage && <p><b>{s.background ? 'Zwischenstand' : 'Ergebnis'}</b>{s.lastMessage}</p>}
       <footer>
         <button className="net-jump" onClick={focus}>Zum Terminal springen</button>
         {canAnswer(s) && <><button className="net-jump allow" onClick={send('allow')}>Erlauben</button><button className="net-jump deny" onClick={send('deny')}>Ablehnen</button></>}
@@ -149,7 +149,9 @@ export default function Network({ sessions, now, minimal, onFocus, onAnswer, can
           ))}
 
           {net.agents.flatMap((a) => a.subs.map((b) => (
-            <span key={b.id} className="net-sub" style={{ left: b.x, top: b.y }} title={[b.type, minimal ? '' : b.description].filter(Boolean).join(': ')} />
+            <span key={b.id} className={`net-sub ${b.label}`} style={{ left: b.x, top: b.y }} title={[b.type, minimal ? '' : b.description].filter(Boolean).join(': ')}>
+              <span className="net-sub-tag">{subLabel(b, minimal)}{b.more > 0 ? ` +${b.more}` : ''}</span>
+            </span>
           )))}
 
           {net.agents.map(({ id, s, x, y, state, side }) => (

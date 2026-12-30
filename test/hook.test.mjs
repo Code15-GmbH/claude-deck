@@ -160,3 +160,16 @@ test('logError truncates a large log and never throws', () => {
   assert.ok(text.length < 100 && text.includes('fresh'));
   H.logError('nowhere', path.join(dir, 'missing', 'deeper')); // directory missing: swallowed
 });
+
+test('Stop says how many helpers still run in the background', () => {
+  assert.equal(H.runningHelpers(undefined), undefined);
+  assert.equal(H.runningHelpers([]), 0);
+  assert.equal(H.runningHelpers([
+    { type: 'subagent', status: 'running' }, { type: 'workflow' }, { type: 'subagent', status: 'completed' },
+    { type: 'shell', status: 'running' }, { type: 'monitor' }, { type: 'teammate' }, null,
+  ]), 2);
+  const base = { session_id: 's', hook_event_name: 'Stop', last_assistant_message: 'ok' };
+  const opts = { proc: { pid: 1, tty: '' }, env: {}, now: 1, cwd: '/x' };
+  assert.equal(H.buildEvent({ ...base, background_tasks: [{ type: 'subagent', status: 'running' }] }, opts).helpers, 1);
+  assert.equal('helpers' in H.buildEvent(base, opts), false); // an older Claude Code: the server looks itself
+});

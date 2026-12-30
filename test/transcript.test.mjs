@@ -121,10 +121,10 @@ test('usage: tokens per ten minutes, each API answer once, old buckets dropped, 
   assert.equal(await tr.usage(path.join(tmp, 'missing.jsonl')), null);
 });
 
-test('subagents: those that wrote recently count as running', async () => {
+test('subagents: unfinished ones count as running, without a meta file those that wrote recently', async () => {
   const transcript = path.join(tmp, 'sess.jsonl');
   const dir = path.join(tmp, 'sess', 'subagents');
-  const sub = createSubagents({ window: 60e3, now: () => T0 });
+  const sub = createSubagents({ window: 60e3, stale: 900e3, now: () => T0 });
   assert.deepEqual(await sub(transcript), { list: [], activityAt: 0 });
   assert.deepEqual(await sub(undefined), { list: [], activityAt: 0 });
 
@@ -134,14 +134,27 @@ test('subagents: those that wrote recently count as running', async () => {
     fs.utimesSync(path.join(dir, `agent-${id}.jsonl`), new Date(T0 - ageMs), new Date(T0 - ageMs));
     if (meta) fs.writeFileSync(path.join(dir, `agent-${id}.meta.json`), meta);
   };
-  put('b', 10e3, JSON.stringify({ agentType: 'Explore', description: 'Find the parser' }));
-  put('a', 30e3); // no meta file
-  put('old', 600e3, '{}');
+  put('b', 10e3, JSON.stringify({ agentType: 'Explore', description: 'Find the parser', requestShape: 'background' }));
+  put('a', 30e3); // no meta file: the recent write counts
+  put('quiet', 600e3, '{}'); // silent for long, but not marked finished: a long tool call
+  put('nometa-old', 600e3);
+  put('through', 5e3, JSON.stringify({ agentType: 'Plan', finished: true }));
+  put('killed', 1000e3, '{}'); // never marked, silent beyond `stale`
+  put('broken', 5e3, '{not json'); // unreadable meta: the recent write counts
   fs.writeFileSync(path.join(dir, 'notes.txt'), '');
   const r = await sub(transcript);
-  assert.deepEqual(r.list, [{ id: 'a', type: '', description: '' }, { id: 'b', type: 'Explore', description: 'Find the parser' }]);
-  assert.equal(r.activityAt, T0 - 10e3);
-  assert.equal((await sub(transcript)).list.length, 2); // meta comes from the cache
+  assert.deepEqual(r.list, [
+    { id: 'a', type: '', description: '', background: false },
+    { id: 'b', type: 'Explore', description: 'Find the parser', background: true },
+    { id: 'broken', type: '', description: '', background: false },
+    { id: 'quiet', type: '', description: '', background: false },
+  ]);
+  assert.equal(r.activityAt, T0 - 5e3);
+  assert.equal((await sub(transcript)).list.length, 4); // meta comes from the cache
+  // the agent is through: its meta file is rewritten and it leaves the list
+  fs.writeFileSync(path.join(dir, 'agent-b.meta.json'), JSON.stringify({ agentType: 'Explore', finished: true }));
+  fs.utimesSync(path.join(dir, 'agent-b.meta.json'), new Date(T0 + 5e3), new Date(T0 + 5e3));
+  assert.deepEqual((await sub(transcript)).list.map((a) => a.id), ['a', 'broken', 'quiet']);
   assert.equal(typeof createSubagents(), 'function');
   assert.equal(createTranscripts().size, 0);
 });

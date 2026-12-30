@@ -24,7 +24,7 @@ import crypto from 'node:crypto';
 import { execFile, execFileSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { loadOrCreateConfig, lanAddresses, STATE, HISTORY, DIR } from './config.mjs';
-import { applyEvent, acknowledge, displayState, prune } from './store.mjs';
+import { applyEvent, acknowledge, displayState, prune, settle } from './store.mjs';
 import { createTranscripts, createSubagents } from './transcript.mjs';
 import { profileRoots, scanUsage } from './usage.mjs';
 import { makeGitState } from './git.mjs';
@@ -199,11 +199,12 @@ export function createDeck({
           Object.assign(facts, { activityAt: Math.max(t.activityAt, sub.activityAt), context: t.context, model: t.model, tool: t.tool, subagents: sub.list });
           if (s.status === 'done') { facts.asks = t.asks; facts.question = t.question || ''; }
           // stopped with Esc: no Stop hook fires, the transcript is the only witness
-          if (s.status === 'working' && t.interruptedAt > (s.turnStartedAt || 0)) { s.status = 'idle'; s.interrupted = true; dirty = true; }
+          if (s.status === 'working' && t.interruptedAt > (s.turnStartedAt || 0)) { s.status = 'idle'; s.interrupted = true; s.background = false; dirty = true; }
         }
         for (const [key, value] of Object.entries(facts)) {
           if (JSON.stringify(value) !== JSON.stringify(s[key])) { s[key] = value; dirty = true; }
         }
+        if (settle(s)) dirty = true;
       }
       const still = live.filter((s) => s.status !== 'ended');
       const { locations, currentDesktop: cur } = await locate(still);
@@ -243,6 +244,11 @@ export function createDeck({
         const token = (req.headers.authorization || '').replace(/^Bearer\s+/i, '');
         if (!safeEqual(token, cfg.ingestToken)) return send(res, 401, { error: 'unauthorized' });
         const ev = JSON.parse(await readBody(req));
+        // a Stop hook that does not list the background work: the subagent files say who still runs
+        if (ev?.event === 'Stop' && !Number.isFinite(ev.helpers)) {
+          const file = ev.transcript || sessions[ev.sessionId]?.transcript;
+          ev.helpers = file ? (await subagentsOf(file)).list.filter((a) => a.background === true).length : 0;
+        }
         if (applyEvent(sessions, ev)) { changed(); scheduleRefresh(); }
         return send(res, 204, '');
       }

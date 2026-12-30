@@ -148,9 +148,24 @@ export function createTranscripts({ now = Date.now } = {}) {
 
 // --- subagents -------------------------------------------------------------------
 // Each subagent of a session writes <transcript without .jsonl>/subagents/agent-<id>.jsonl, with a
-// .meta.json beside it. One that wrote within `window` counts as running.
-export function createSubagents({ window = 3 * 60e3, now = Date.now } = {}) {
-  const meta = new Map();
+// .meta.json beside it that gets "finished": true when the agent is through. One whose meta is
+// not finished counts as running, unless it wrote nothing for `stale` (killed without a mark).
+// Without a readable meta file, one that wrote within `window` counts as running.
+export function createSubagents({ window = 3 * 60e3, stale = 30 * 60e3, now = Date.now } = {}) {
+  const metas = new Map(); // meta file -> { mtime, value }
+  async function metaOf(file) {
+    let mtime;
+    try { mtime = (await fs.promises.stat(file)).mtimeMs; } catch { return null; }
+    const hit = metas.get(file);
+    if (hit && hit.mtime === mtime) return hit.value;
+    let value = null;
+    try {
+      const j = JSON.parse(await fs.promises.readFile(file, 'utf8'));
+      value = { type: j.agentType || '', description: clip(j.description, 80), background: j.requestShape === 'background', finished: Boolean(j.finished) };
+    } catch {}
+    metas.set(file, { mtime, value });
+    return value;
+  }
   return async function subagentsOf(transcript) {
     const dir = path.join(String(transcript || '').replace(/\.jsonl$/, ''), 'subagents');
     let names;
@@ -163,12 +178,10 @@ export function createSubagents({ window = 3 * 60e3, now = Date.now } = {}) {
       let at = 0;
       try { at = (await fs.promises.stat(path.join(dir, name))).mtimeMs; } catch { continue; }
       if (at > activityAt) activityAt = at;
-      if (now() - at > window) continue;
-      const file = path.join(dir, `agent-${m[1]}.meta.json`);
-      if (!meta.has(file)) {
-        try { const j = JSON.parse(await fs.promises.readFile(file, 'utf8')); meta.set(file, { type: j.agentType || '', description: clip(j.description, 80) }); } catch { meta.set(file, { type: '', description: '' }); }
-      }
-      list.push({ id: m[1], ...meta.get(file) });
+      const meta = await metaOf(path.join(dir, `agent-${m[1]}.meta.json`));
+      const quiet = now() - at;
+      if (meta ? meta.finished || quiet > stale : quiet > window) continue;
+      list.push({ id: m[1], type: meta?.type || '', description: meta?.description || '', background: Boolean(meta?.background) });
     }
     list.sort((a, b) => a.id.localeCompare(b.id));
     return { list, activityAt: Math.round(activityAt) };

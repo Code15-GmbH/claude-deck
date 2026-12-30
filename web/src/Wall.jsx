@@ -22,7 +22,7 @@ function Row({ s, n, now, minimal, kind, tall }) {
   const cmd = kind === 'waiting' && s.tool?.state === 'ask';
   const line = minimal ? '' : kind === 'waiting' ? (cmd ? s.tool.detail || doing : s.waitingReason)
     : kind === 'asks' ? s.question || s.lastMessage
-    : kind === 'working' ? [doing, s.subagents?.length ? `${s.subagents.length} Helfer` : ''].filter(Boolean).join(' · ')
+    : kind === 'working' ? [doing, !s.background && s.subagents?.length ? `${s.subagents.length} Helfer` : ''].filter(Boolean).join(' · ')
     : s.title || s.prompt;
   const when = kind === 'waiting' || kind === 'asks' ? `seit ${shortSpan(now - (s.attentionAt || now))}`
     : kind === 'working' ? (still ? `still ${shortSpan(now - s.activityAt)}` : shortSpan(now - (s.turnStartedAt || s.updatedAt)))

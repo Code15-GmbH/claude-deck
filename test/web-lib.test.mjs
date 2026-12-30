@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'vitest';
-import { activity, contextOf, gitBadges, stalled, timeline, tokens, urgency } from '../web/src/lib.js';
+import { activity, contextOf, gitBadges, helpers, stalled, SUB_MAX, subLabel, timeline, tokens, urgency } from '../web/src/lib.js';
 import { displayState } from '../server/store.mjs';
 import { ago, board, needsYou, network, profileOf, projectOf, span, stateOf, STATUS_LABEL, when, where, zoomAt } from '../web/src/lib.js';
 import { board as serverBoard } from '../server/store.mjs';
@@ -223,16 +223,40 @@ test('timeline turns the history into rows of segments and totals', () => {
   assert.deepEqual(timeline({ from: 0 }, 9), { rows: [], totals: { working: 0, waiting: 0, asks: 0, done: 0 }, start: 9 });
 });
 
-test('network places running subagents beside the dot, away from the label', () => {
-  const subagents = Array.from({ length: 8 }, (_, i) => ({ id: `h${i}`, type: 'Explore', description: 'd' }));
+test('network places running subagents in a column beside the dot, away from the label', () => {
+  const subagents = Array.from({ length: 8 }, (_, i) => ({ id: `h${i}`, type: 'Explore', description: `d${i}` }));
   const net = network([{ id: 'a', status: 'working', project: 'p', subagents }, { id: 'b', status: 'idle', project: 'q' }], { width: 1000, height: 600 });
   const [a, b] = net.agents;
-  assert.equal(a.subs.length, 6); // at most six dots
+  assert.equal(a.subs.length, SUB_MAX);
   assert.deepEqual(b.subs, []);
   assert.equal(a.side, 'right');
   for (const sub of a.subs) {
     assert.ok(sub.x < a.x, 'on the left of a dot whose label is on the right');
-    assert.ok(Math.abs(Math.hypot(sub.x - a.x, sub.y - a.y) - 32) < 1.5);
+    assert.equal(sub.label, 'left');
   }
+  assert.equal(new Set(a.subs.map((s) => s.y)).size, SUB_MAX); // one below the other
   assert.equal(a.subs[0].type, 'Explore');
+  assert.deepEqual(a.subs.map((s) => s.more), [0, 0, 0, 0, 0, 2]); // the last one stands for the rest
+
+  // a label above or below the dot: the column leaves on the other side
+  const many = Array.from({ length: 4 }, (_, i) => ({ id: `s${i}`, status: 'idle', project: 'p', startedAt: i, subagents: [{ id: 'x' }, { id: 'y' }] }));
+  const sides = network(many, { width: 1000, height: 600 }).agents;
+  for (const g of sides) {
+    if (g.side === 'top') assert.ok(g.subs.every((s) => s.y > g.y && s.x === g.x));
+    if (g.side === 'bottom') assert.ok(g.subs.every((s) => s.y < g.y && s.x === g.x));
+    if (g.side === 'left') assert.ok(g.subs.every((s) => s.x > g.x && s.label === 'right'));
+  }
+  assert.ok(new Set(sides.map((g) => g.side)).size > 1);
+});
+
+test('a session waiting for its helpers says so', () => {
+  const s = { status: 'working', background: true, finishedAt: 1000, tool: { name: 'Agent', label: 'x' }, subagents: [{ id: 'a' }, { id: 'b' }] };
+  assert.equal(activity(s), 'wartet auf 2 Helfer');
+  assert.equal(activity({ ...s, subagents: [] }), 'wartet auf Helfer');
+  assert.equal(helpers({}), 'wartet auf Helfer');
+  assert.equal(when(s, 1000 + 120e3), 'wartet auf Helfer seit 2 min');
+  assert.equal(stateOf(s), 'working');
+  assert.equal(subLabel({ type: 'Explore', description: 'Find it' }), 'Find it');
+  assert.equal(subLabel({ type: 'Explore', description: 'Find it' }, true), 'Explore');
+  assert.equal(subLabel({}), 'Helfer');
 });

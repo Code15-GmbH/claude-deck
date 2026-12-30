@@ -481,3 +481,28 @@ test('refresh keeps the question a finished turn ends with', async () => {
   await event(ev('UserPromptSubmit', { prompt: 'weiter' }));
   assert.equal(deck.sessions.s1.question, '');
 });
+
+test('a Stop while background helpers run keeps the session working, also when the hook does not say so', async () => {
+  let running = [{ id: 'h1', type: 'Explore', description: 'd', background: true }, { id: 'f', type: 'Plan', description: '', background: false }];
+  await start({
+    transcripts: { read: vi.fn(async () => facts({ asks: false })), usage: vi.fn(async () => null) },
+    subagentsOf: vi.fn(async () => ({ list: running, activityAt: Date.now() })),
+  });
+  await event(ev('UserPromptSubmit', { prompt: 'x', transcript: '/t/s1.jsonl' }));
+  await event(ev('Stop', { transcript: '/t/s1.jsonl' })); // no helpers field: the subagent files decide
+  await tick();
+  assert.equal(deck.sessions.s1.status, 'working');
+  assert.equal(deck.sessions.s1.background, true);
+  assert.equal(deck.sessions.s1.subagents.length, 2);
+  // what the hook says wins over the files
+  await event(ev('Stop', { transcript: '/t/s1.jsonl', helpers: 0 }));
+  assert.equal(deck.sessions.s1.status, 'done');
+  running = [];
+  await event(ev('UserPromptSubmit', { prompt: 'y' }));
+  await event(ev('Stop', { helpers: 2 }));
+  await tick();
+  assert.equal(deck.sessions.s1.status, 'working'); // within the grace time
+  deck.sessions.s1.activityAt = 1; deck.sessions.s1.finishedAt = 1;
+  await deck.refresh();
+  assert.equal(deck.sessions.s1.status, 'working'); // the transcript facts set activityAt again
+});

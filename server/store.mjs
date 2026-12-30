@@ -4,6 +4,7 @@
 //   idle     session is open, nothing asked yet (or after /clear)
 //   working  a prompt was submitted, Claude is on it
 //   waiting  Claude needs a decision (permission prompt)
+//            (background: its own turn is over, but helpers it started still run and will wake it)
 //   done     turn finished -> needs your attention (asks: its answer ends with a question)
 //   ended    session closed (SessionEnd, or the claude process is gone)
 //
@@ -18,6 +19,9 @@ const clip = (s, n) => {
 
 const ENDED_TTL_MS = 12 * 3600e3; // ended strips disappear after 12 h
 const STALE_TTL_MS = 3 * 86400e3; // anything silent for 3 days disappears
+
+// a session held as working for its helpers becomes "done" when none ran and nothing was written for this long
+export const BACKGROUND_GRACE_MS = 5 * 60e3;
 
 const MACHINE_PROMPT = /^\s*<(task-notification|agent-message|system-reminder|local-command)/;
 
@@ -91,19 +95,24 @@ export function applyEvent(sessions, ev) {
       s.asks = false;
       s.question = '';
       s.interrupted = false;
+      s.background = false;
       s.ackedAt = null;
       s.endedAt = null;
       break;
     case 'Stop':
-      s.status = 'done';
       s.finishedAt = ts;
-      s.attentionAt = ts;
-      s.ackedAt = null;
       s.waitingReason = '';
       if (ev.lastMessage) s.lastMessage = clip(ev.lastMessage, 400);
       if (ev.prompt && !s.prompt) s.prompt = clip(ev.prompt, 400);
-      s.asks = Boolean(ev.asks);
       if (ev.contextWindow) s.contextWindow = Number(ev.contextWindow) || 0;
+      // helpers still run in the background and will wake the session: it is not finished.
+      // A question to you is shown all the same.
+      if (Number(ev.helpers) > 0 && !ev.asks) { s.status = 'working'; s.background = true; break; }
+      s.background = false;
+      s.status = 'done';
+      s.attentionAt = ts;
+      s.ackedAt = null;
+      s.asks = Boolean(ev.asks);
       break;
     case 'Notification':
       s.status = 'waiting';
@@ -120,6 +129,20 @@ export function applyEvent(sessions, ev) {
     default:
       return false;
   }
+  return true;
+}
+
+/**
+ * A session held as working for its helpers whose helpers never reported back (killed, crashed):
+ * finished after all. Returns true when the session changed.
+ */
+export function settle(s, now = Date.now()) {
+  if (s.status !== 'working' || !s.background || s.subagents?.length) return false;
+  if (now - Math.max(s.activityAt || 0, s.finishedAt || 0) < BACKGROUND_GRACE_MS) return false;
+  s.background = false;
+  s.status = 'done';
+  s.attentionAt = now;
+  s.ackedAt = null;
   return true;
 }
 
