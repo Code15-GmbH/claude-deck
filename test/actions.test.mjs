@@ -12,7 +12,7 @@ vi.mock('@elgato/streamdeck', () => ({ default: sd, SingletonAction: class {} })
 const cp = vi.hoisted(() => ({ execFile: vi.fn() }));
 vi.mock('node:child_process', () => cp);
 
-const { Alarm, Board, NextUrgent, Overview, Page, ProfileFilter, SessionSlot } = await import('../plugin/src/actions.js');
+const { Alarm, Board, NextUrgent, Overview, Page, ProfileFilter, SessionSlot, WallView } = await import('../plugin/src/actions.js');
 
 const decode = (uri) => Buffer.from(uri.split(',')[1], 'base64').toString('utf8');
 
@@ -358,4 +358,42 @@ test('long press on a red key jumps when the server does not answer prompts, and
   b.pressSlot(a);
   await vi.advanceTimersByTimeAsync(600);
   assert.equal(a.showAlert.mock.calls.length, 1);
+});
+
+test('the wall key: a tap shows the next view, holding goes back to automatic', async () => {
+  vi.useFakeTimers();
+  const b = makeBoard();
+  b.client.wall = 'auto';
+  b.client.setWall = vi.fn(async (body) => ({ ok: true, view: body.next ? 'liste' : 'auto' }));
+  const key = fakeAction();
+  const action = new WallView(b);
+  action.onWillAppear({ action: key });
+  assert.ok(lastImage(key).includes('>Automatik<'));
+
+  action.onKeyDown({ action: key });
+  await action.onKeyUp({ action: key });
+  assert.deepEqual(b.client.setWall.mock.calls.at(-1)[0], { next: true });
+  assert.ok(lastImage(key).includes('>Liste<'));
+  await action.onKeyUp({ action: key }); // no key down before: nothing happens
+  assert.equal(b.client.setWall.mock.calls.length, 1);
+
+  action.onKeyDown({ action: key });
+  await vi.advanceTimersByTimeAsync(600);
+  assert.deepEqual(b.client.setWall.mock.calls.at(-1)[0], { view: 'auto' });
+  assert.ok(lastImage(key).includes('>Automatik<'));
+  await action.onKeyUp({ action: key }); // the hold already acted
+  assert.equal(b.client.setWall.mock.calls.length, 2);
+
+  b.client.setWall = vi.fn(async () => ({ ok: false, reason: 'unknown-view' }));
+  action.onKeyDown({ action: key });
+  await action.onKeyUp({ action: key });
+  assert.equal(key.showAlert.mock.calls.length, 1);
+  b.client.setWall = vi.fn(async () => { throw new Error('down'); });
+  action.onKeyDown({ action: key });
+  await action.onKeyUp({ action: key });
+  assert.equal(key.showAlert.mock.calls.length, 2);
+  assert.ok(sd.logger.error.mock.calls.some(([m]) => m.includes('wall: down')));
+
+  action.onWillDisappear({ action: key });
+  assert.equal(b.others.size, 0);
 });

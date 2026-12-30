@@ -64,6 +64,16 @@
       "States": [{ "Image": "imgs/key" }]
     },
     {
+      "Name": "Wand",
+      "UUID": "de.code15.claude-sessions.wall",
+      "Icon": "imgs/wall",
+      "Tooltip": "Zeigt, welche Ansicht der Wandbildschirm hat. Druck schaltet weiter (Automatik, Liste, Netz, Tag), Halten stellt zurück auf Automatik.",
+      "Controllers": ["Keypad"],
+      "SupportedInMultiActions": false,
+      "UserTitleEnabled": false,
+      "States": [{ "Image": "imgs/key" }]
+    },
+    {
       "Name": "Alarm",
       "UUID": "de.code15.claude-sessions.alarm",
       "Icon": "imgs/alarm",

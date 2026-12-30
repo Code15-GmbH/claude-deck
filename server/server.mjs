@@ -9,6 +9,7 @@
 //   GET  /api/history  state changes since ?from=<ms> for the day view (?key=<viewToken>)
 //   POST /api/answer   answer a permission prompt (?key=<viewToken>&control=<controlToken>, {id, answer: allow|deny});
 //                      only with "allowAnswers": true in the config
+//   POST /api/wall     set what the wall screen shows (?key=<viewToken>, {view: auto|liste|netz|tag} or {next: true})
 //   GET  /api/health   {ok:true}
 //   GET  /*            the React dashboard (web/dist)
 //
@@ -30,6 +31,8 @@ import { makeGitState } from './git.mjs';
 import { createHistory } from './history.mjs';
 import { locateAll, ensureHelper } from './locate.mjs';
 import { answerSession, focusSession } from './focus.mjs';
+import { requestedWall, WALL_VIEWS } from './wall.mjs';
+import { visibleSessions } from '../plugin/src/model.js';
 import os from 'node:os';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
@@ -122,7 +125,12 @@ export function createDeck({
 } = {}) {
   // --- state -----------------------------------------------------------------
   let sessions = {};
-  try { sessions = JSON.parse(fs.readFileSync(statePath, 'utf8')).sessions || {}; } catch {}
+  let wall = 'auto'; // what the wall screen shows, see wall.mjs
+  try {
+    const saved = JSON.parse(fs.readFileSync(statePath, 'utf8'));
+    sessions = saved.sessions || {};
+    if (WALL_VIEWS.includes(saved.wall)) wall = saved.wall;
+  } catch {}
   let currentDesktop = [];
   let usage = { profiles: {}, projects: {} };
   let version = 0;
@@ -131,7 +139,7 @@ export function createDeck({
   function saveNow() {
     try {
       fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
-      fs.writeFileSync(statePath + '.tmp', JSON.stringify({ sessions }), { mode: 0o600 });
+      fs.writeFileSync(statePath + '.tmp', JSON.stringify({ sessions, wall }), { mode: 0o600 });
       fs.renameSync(statePath + '.tmp', statePath);
     } catch (e) { log.error('save failed:', e.message); }
   }
@@ -139,7 +147,17 @@ export function createDeck({
     clearTimeout(saveTimer);
     saveTimer = setTimeout(saveNow, saveDelay);
   }
-  const snapshot = () => ({ version, now: Date.now(), currentDesktop, usage, answers: Boolean(cfg.allowAnswers), sessions: Object.values(sessions) });
+  // changes with every build of the dashboard, so an open wall screen can reload itself
+  const build = () => { try { return Math.round(fs.statSync(path.join(dist, 'index.html')).mtimeMs); } catch { return 0; } };
+  const snapshot = () => {
+    const list = Object.values(sessions);
+    return {
+      version, now: Date.now(), currentDesktop, usage, answers: Boolean(cfg.allowAnswers), wall, build: build(),
+      // session ids in the order of the Stream Deck keys: the wall numbers its sessions by it
+      order: visibleSessions(list).map((e) => e.session.id),
+      sessions: list,
+    };
+  };
 
   const clients = new Set();
   function changed() {
@@ -179,7 +197,7 @@ export function createDeck({
         if (t) {
           const sub = await subagentsOf(s.transcript);
           Object.assign(facts, { activityAt: Math.max(t.activityAt, sub.activityAt), context: t.context, model: t.model, tool: t.tool, subagents: sub.list });
-          if (s.status === 'done') facts.asks = t.asks;
+          if (s.status === 'done') { facts.asks = t.asks; facts.question = t.question || ''; }
           // stopped with Esc: no Stop hook fires, the transcript is the only witness
           if (s.status === 'working' && t.interruptedAt > (s.turnStartedAt || 0)) { s.status = 'idle'; s.interrupted = true; dirty = true; }
         }
@@ -243,6 +261,12 @@ export function createDeck({
           const { id, acked = true } = JSON.parse(await readBody(req));
           if (acknowledge(sessions, id, acked !== false)) changed();
           return send(res, 204, '');
+        }
+        if (p === '/api/wall' && req.method === 'POST') {
+          const view = requestedWall(wall, JSON.parse(await readBody(req)));
+          if (!view) return send(res, 400, { ok: false, reason: 'unknown-view' });
+          if (view !== wall) { wall = view; changed(); }
+          return send(res, 200, { ok: true, view });
         }
         if (p === '/api/history') return send(res, 200, history.since(Number(url.searchParams.get('from')) || 0));
         if (p === '/api/answer' && req.method === 'POST') {

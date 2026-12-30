@@ -1,7 +1,8 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { activity, board, contextOf, gitBadges, needsYou, profileOf, stateOf, STATUS_LABEL, urgency, when as whenOf, where } from './lib.js';
+import { activity, board, CLEAR_MS, contextOf, gitBadges, needsYou, profileOf, stateOf, STATUS_LABEL, urgency, when as whenOf, where } from './lib.js';
 import Network from './Network.jsx';
 import Day from './Day.jsx';
+import Wall from './Wall.jsx';
 
 // ---------------------------------------------------------------------------
 // URL options:  ?key=<viewToken>   required once (then remembered on this device)
@@ -9,6 +10,9 @@ import Day from './Day.jsx';
 //               &sound=1           chime when something finishes (kiosk; else use the button)
 //               &still=1           no animations (very weak hardware)
 //               &view=netz|tag     start in the network or day view (else the last one used on this device)
+//               &view=wand         wall screen: one fixed screen, the server says what it shows (Stream Deck key, /api/wall)
+//               &wall=liste|netz|tag  wall screen: always this view, whatever the server says
+//               &clear=30          wall screen: minutes until a finished session without a question leaves it (0 = never)
 //               &rotate=30         wall screen: change the view every 30 s (&views=board,netz,tag picks which)
 //               &night=22-7        wall screen: dim between 22 and 7 o'clock unless something waits for you
 //               &control=<token>   show Erlauben/Ablehnen on permission prompts (needs allowAnswers in the config)
@@ -23,13 +27,15 @@ const KEY = params.get('key') || store.get('deck.key') || '';
 const MINIMAL = params.get('minimal') === '1';
 const STILL = params.get('still') === '1'; // no motion (weak hardware, screenshots)
 
-const VIEWS = ['board', 'netz', 'tag'];
+const VIEWS = ['board', 'netz', 'tag', 'wand'];
 const VIEW = VIEWS.includes(params.get('view')) ? params.get('view') : VIEWS.includes(store.get('deck.view')) ? store.get('deck.view') : 'board';
 const ROTATE = Math.max(0, Number(params.get('rotate')) || 0) * 1000;
 const ROTATE_VIEWS = (params.get('views') || 'board,netz').split(',').filter((v) => VIEWS.includes(v));
 const NIGHT = (params.get('night') || '').match(/^(\d{1,2})-(\d{1,2})$/)?.slice(1).map(Number) || null;
 if (params.get('control')) store.set('deck.control', params.get('control'));
 const CONTROL = params.get('control') || store.get('deck.control') || '';
+const CLEAR = params.has('clear') ? Math.max(0, Number(params.get('clear')) || 0) * 60e3 : CLEAR_MS;
+const WALL_PIN = ['liste', 'netz', 'tag'].includes(params.get('wall')) ? params.get('wall') : '';
 const REMIND_MS = 5 * 60e3; // with sound on, an open permission or question chimes again this often
 
 const FRESH_MS = 90e3; // strip glows this long after it finished
@@ -95,6 +101,10 @@ const focus = (id) => fetch(`/api/focus?key=${encodeURIComponent(KEY)}`, {
 const answer = (id, what) => fetch(`/api/answer?key=${encodeURIComponent(KEY)}&control=${encodeURIComponent(CONTROL)}`, {
   method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ id, answer: what }),
 }).then((r) => r.ok, () => false);
+// switches the wall screen to its next view (auto, list, net, day); every wall follows via the stream
+const nextWall = () => fetch(`/api/wall?key=${encodeURIComponent(KEY)}`, {
+  method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ next: true }),
+}).catch(() => {});
 // only a permission prompt whose tool call is known can be answered from here
 const answerable = (s, on) => Boolean(on && CONTROL && s.status === 'waiting' && s.waitingKind === 'permission' && s.tool?.state === 'ask');
 
@@ -201,6 +211,7 @@ export default function App() {
   const [view, setView] = useState(VIEW);
   const prev = useRef(null);
   const chimed = useRef(0);
+  const build = useRef(0);
 
   const sessions = snap?.sessions || [];
   const b = useMemo(() => board(sessions), [snap]);
@@ -219,6 +230,12 @@ export default function App() {
     }
     prev.current = cur;
   }, [snap]);
+  // a new build of the dashboard: reload, so a wall screen nobody touches picks it up
+  useEffect(() => {
+    if (!snap?.build) return;
+    if (build.current && build.current !== snap.build) location.reload();
+    build.current = snap.build;
+  }, [snap]);
   useEffect(() => { if (!flash) return; const t = setTimeout(() => setFlash(null), 4200); return () => clearTimeout(t); }, [flash]);
   useEffect(() => {
     const fresh = b.attention.filter((s) => now - s.attentionAt < COLD_MS).length;
@@ -233,7 +250,7 @@ export default function App() {
   }, [now, sound]);
   // wall screen: walk through the views
   useEffect(() => {
-    if (!ROTATE || ROTATE_VIEWS.length < 2) return;
+    if (!ROTATE || ROTATE_VIEWS.length < 2 || VIEW === 'wand') return; // the wall switches by itself
     const t = setInterval(() => setView((v) => ROTATE_VIEWS[(ROTATE_VIEWS.indexOf(v) + 1) % ROTATE_VIEWS.length]), ROTATE);
     return () => clearInterval(t);
   }, []);
@@ -259,8 +276,12 @@ export default function App() {
   }
 
   return (
-    <main className={`deck ${offline ? 'is-offline' : ''} ${STILL ? 'still' : ''} ${night ? 'night' : ''}`}>
-      <header className="top">
+    <main className={`deck ${offline ? 'is-offline' : ''} ${STILL ? 'still' : ''} ${night ? 'night' : ''} ${view === 'wand' ? 'is-wall' : ''}`}>
+      {view === 'wand' && (
+        <Wall snap={WALL_PIN && snap ? { ...snap, wall: WALL_PIN } : snap} now={now} clock={clock(now0)} live={!offline && status === 'live'} minimal={MINIMAL} apiKey={KEY} clearMs={CLEAR}
+          onFocus={focus} onAnswer={answer} canAnswer={(s) => answerable(s, snap?.answers)} onNext={nextWall} />
+      )}
+      {view !== 'wand' && <header className="top">
         <div className="brand"><span className="logo" aria-hidden />CLAUDE DECK</div>
         <div className="stats">
           <span className="stat attn">{b.attention.length}<small>braucht dich</small></span>
@@ -272,16 +293,17 @@ export default function App() {
             <button className={view === 'board' ? 'on' : ''} onClick={() => show('board')}>Board</button>
             <button className={view === 'netz' ? 'on' : ''} onClick={() => show('netz')}>Netz</button>
             <button className={view === 'tag' ? 'on' : ''} onClick={() => show('tag')}>Tag</button>
+            <button onClick={() => show('wand')}>Wand</button>
           </span>
           <button className={`sound ${sound ? 'on' : ''}`} onClick={toggleSound} title="Ton bei fertig/Freigabe">{sound ? 'Ton an' : 'Ton aus'}</button>
           <span className={`conn ${offline ? 'off' : status}`}>{offline ? 'keine Verbindung' : status === 'live' ? 'live' : 'verbinde…'}</span>
           <span className="clock">{clock(now0)}</span>
         </div>
-      </header>
+      </header>}
 
-      {offline && <div className="offline-banner">Keine Verbindung zum Mac seit {clock(lastSeen)} — Anzeige ist eingefroren.</div>}
+      {offline && view !== 'wand' && <div className="offline-banner">Keine Verbindung zum Mac seit {clock(lastSeen)} — Anzeige ist eingefroren.</div>}
 
-      {view === 'tag' ? <Day apiKey={KEY} now={now} usage={snap?.usage} /> : view === 'netz' ? (
+      {view === 'wand' ? null : view === 'tag' ? <Day apiKey={KEY} now={now} usage={snap?.usage} /> : view === 'netz' ? (
         <Network sessions={sessions} now={now} minimal={MINIMAL} onFocus={focus} onAnswer={answer} canAnswer={(s) => answerable(s, snap?.answers)} />
       ) : (
         <>

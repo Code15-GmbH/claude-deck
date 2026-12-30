@@ -25,6 +25,7 @@ const ICON = {
   bell: '<path d="M6 8a6 6 0 0 1 12 0c0 7 3 9 3 9H3s3-2 3-9"/><path d="M10 21h4"/>',
   chevron: '<path d="M9 5l7 7-7 7"/>',
   arrow: '<path d="M5 12h13"/><path d="M12 5l7 7-7 7"/>',
+  screen: '<rect x="3" y="4" width="18" height="12" rx="2"/><path d="M8 20h8"/><path d="M12 16v4"/>',
   plug: '<path d="M9 2v6"/><path d="M15 2v6"/><path d="M6 8h12v4a6 6 0 0 1-12 0z"/><path d="M12 18v4"/>',
 };
 
@@ -166,5 +167,18 @@ export function renderAlarm(on) {
     label('Alarm', C.grey, 'bell') +
     nameLines(['Ton bei', 'Freigabe'], C.text) +
     pill(on ? 'an' : 'aus', on ? C.green : C.pillDark, on ? '#0E2A1C' : C.pillText),
+  ));
+}
+
+const WALL_NAME = { auto: 'Automatik', liste: 'Liste', netz: 'Netz', tag: 'Tag' };
+
+/** The wall key: which view the wall screen shows. A tap goes to the next one, holding goes back to automatic. */
+export function renderWall(view, connected = true) {
+  const auto = view === 'auto' || !WALL_NAME[view];
+  return toDataUri(svg(
+    base(C.panel, connected && !auto ? C.blue : '') +
+    label('Wand', C.grey, 'screen') +
+    nameLines([connected ? WALL_NAME[view] || WALL_NAME.auto : 'offline'], connected ? C.text : C.grey) +
+    `<text x="12" y="125" font-family="${FONT}" font-size="10" fill="${C.grey}">${auto ? 'schaltet selbst' : 'halten: Automatik'}</text>`,
   ));
 }

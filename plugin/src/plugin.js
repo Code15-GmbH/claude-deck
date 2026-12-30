@@ -1,12 +1,12 @@
 // Entry point of the Stream Deck plugin (bundled to de.code15.claude-sessions.sdPlugin/bin/plugin.js).
 import streamDeck from '@elgato/streamdeck';
-import { Alarm, Board, NextUrgent, Overview, Page, ProfileFilter, SessionSlot } from './actions.js';
+import { Alarm, Board, NextUrgent, Overview, Page, ProfileFilter, SessionSlot, WallView } from './actions.js';
 import { DeckClient } from './client.js';
 
 const client = new DeckClient();
 const board = new Board(client);
 
-for (const Action of [SessionSlot, NextUrgent, Overview, ProfileFilter, Page, Alarm]) {
+for (const Action of [SessionSlot, NextUrgent, Overview, ProfileFilter, Page, Alarm, WallView]) {
   streamDeck.actions.registerAction(new Action(board));
 }
 

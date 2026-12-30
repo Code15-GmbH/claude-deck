@@ -148,3 +148,18 @@ test('answer posts with the control token from the config', async () => {
   assert.equal(fetchMock.mock.calls[0][0], 'http://127.0.0.1:2/api/answer?key=v&control=c%20t');
   assert.deepEqual(JSON.parse(fetchMock.mock.calls[0][1].body), { id: 's1', answer: 'allow' });
 });
+
+test('the wall view comes with the state and is set through /api/wall', async () => {
+  writeConfig({ port: 1, viewToken: 'k' });
+  const c = new DeckClient({ dir });
+  assert.equal(c.wall, 'auto');
+  c.handle('event: state\ndata: {"sessions":[],"wall":"netz"}');
+  assert.equal(c.wall, 'netz');
+  c.handle('event: state\ndata: {"sessions":[]}'); // an older server says nothing
+  assert.equal(c.wall, 'netz');
+  const fetchMock = vi.fn(async () => new Response('{"ok":true,"view":"tag"}', { status: 200 }));
+  vi.stubGlobal('fetch', fetchMock);
+  assert.deepEqual(await c.setWall({ next: true }), { ok: true, view: 'tag' });
+  assert.equal(fetchMock.mock.calls[0][0], 'http://127.0.0.1:1/api/wall?key=k');
+  assert.equal(fetchMock.mock.calls[0][1].body, '{"next":true}');
+});

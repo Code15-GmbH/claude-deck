@@ -21,6 +21,7 @@ export default defineConfig({
         'web/src/App.jsx',
         'web/src/Network.jsx',
         'web/src/Day.jsx',
+        'web/src/Wall.jsx',
         // dev tool that plays fake sessions against a running server
         'scripts/simulate.mjs',
       ],

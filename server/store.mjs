@@ -89,6 +89,7 @@ export function applyEvent(sessions, ev) {
       s.waitingReason = '';
       s.waitingKind = '';
       s.asks = false;
+      s.question = '';
       s.interrupted = false;
       s.ackedAt = null;
       s.endedAt = null;

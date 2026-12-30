@@ -435,3 +435,49 @@ test('count: token use lands in the snapshot once, errors are logged', async () 
   await deck.count();
   assert.match(log.error.mock.calls[0][0], /usage failed/);
 });
+
+test('the wall: every dashboard gets the view, the key order and the build; /api/wall switches it', async () => {
+  fs.mkdirSync(path.join(tmp, 'dist'));
+  fs.writeFileSync(path.join(tmp, 'state.json'), JSON.stringify({ sessions: {}, wall: 'nonsense' }));
+  await start();
+  assert.equal(deck.snapshot().wall, 'auto'); // an unknown saved view falls back
+  assert.equal(deck.snapshot().build, 0); // dashboard not built
+  fs.writeFileSync(path.join(tmp, 'dist', 'index.html'), '<html>');
+  assert.ok(deck.snapshot().build > 0);
+
+  await event(ev('UserPromptSubmit', { sessionId: 'work' }));
+  await event(ev('Notification', { sessionId: 'perm', notificationType: 'permission_prompt', message: 'm' }));
+  await event(ev('Stop', { sessionId: 'done' }));
+  assert.deepEqual(deck.snapshot().order, ['perm', 'work', 'done']); // red, blue, green like the Stream Deck keys
+
+  const wallPost = (body) => post('/api/wall?key=view-token', body);
+  assert.equal((await post('/api/wall?key=wrong', { next: true })).status, 401);
+  const v = deck.snapshot().version;
+  let res = await wallPost({ next: true });
+  assert.deepEqual([res.status, await res.json()], [200, { ok: true, view: 'liste' }]);
+  assert.equal(deck.snapshot().wall, 'liste');
+  assert.equal(deck.snapshot().version, v + 1);
+  res = await wallPost({ view: 'liste' });
+  assert.equal(res.status, 200);
+  assert.equal(deck.snapshot().version, v + 1); // same view: nothing sent
+  res = await wallPost({ view: 'board' });
+  assert.deepEqual([res.status, await res.json()], [400, { ok: false, reason: 'unknown-view' }]);
+
+  deck.saveNow();
+  await deck.close();
+  await start();
+  assert.equal(deck.snapshot().wall, 'liste'); // survives a restart
+});
+
+test('refresh keeps the question a finished turn ends with', async () => {
+  const read = vi.fn(async () => ({ ...facts(), question: 'Passt das so?' }));
+  await start({ transcripts: { read, usage: vi.fn(async () => null) } });
+  await event(ev('Stop', { transcript: '/t/s1.jsonl' }));
+  await tick();
+  assert.equal(deck.sessions.s1.question, 'Passt das so?');
+  read.mockImplementation(async () => ({ ...facts(), question: undefined }));
+  await deck.refresh();
+  assert.equal(deck.sessions.s1.question, '');
+  await event(ev('UserPromptSubmit', { prompt: 'weiter' }));
+  assert.equal(deck.sessions.s1.question, '');
+});

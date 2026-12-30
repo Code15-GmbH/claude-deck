@@ -9425,6 +9425,7 @@ const ICON = {
   bell: '<path d="M6 8a6 6 0 0 1 12 0c0 7 3 9 3 9H3s3-2 3-9"/><path d="M10 21h4"/>',
   chevron: '<path d="M9 5l7 7-7 7"/>',
   arrow: '<path d="M5 12h13"/><path d="M12 5l7 7-7 7"/>',
+  screen: '<rect x="3" y="4" width="18" height="12" rx="2"/><path d="M8 20h8"/><path d="M12 16v4"/>',
   plug: '<path d="M9 2v6"/><path d="M15 2v6"/><path d="M6 8h12v4a6 6 0 0 1-12 0z"/><path d="M12 18v4"/>',
 };
 
@@ -9569,7 +9570,20 @@ function renderAlarm(on) {
   ));
 }
 
-// The board (shared state: filter, page, alarm, which key is which slot) and the six
+const WALL_NAME = { auto: 'Automatik', liste: 'Liste', netz: 'Netz', tag: 'Tag' };
+
+/** The wall key: which view the wall screen shows. A tap goes to the next one, holding goes back to automatic. */
+function renderWall(view, connected = true) {
+  const auto = view === 'auto' || !WALL_NAME[view];
+  return toDataUri(svg(
+    base(C.panel, connected && !auto ? C.blue : '') +
+    label('Wand', C.grey, 'screen') +
+    nameLines([connected ? WALL_NAME[view] || WALL_NAME.auto : 'offline'], connected ? C.text : C.grey) +
+    `<text x="12" y="125" font-family="${FONT}" font-size="10" fill="${C.grey}">${auto ? 'schaltet selbst' : 'halten: Automatik'}</text>`,
+  ));
+}
+
+// The board (shared state: filter, page, alarm, which key is which slot) and the seven
 // Stream Deck actions. Session slots need no settings: every "Session" key on a device
 // gets its slot number from its position (reading order), so you just drag as many
 // of them onto the deck as you like.
@@ -9673,6 +9687,7 @@ class Board {
         break;
       }
       case 'alarm': img = renderAlarm(this.alarm); break;
+      case 'wall': img = renderWall(this.client.wall, connected); break;
       default: return;
     }
     o.action.setImage(img).catch((e) => streamDeck.logger.warn(`setImage: ${e.message}`));
@@ -9736,6 +9751,33 @@ class Board {
       await action.showOk();
     } catch (e) {
       streamDeck.logger.error(`focus: ${e.message}`);
+      await action.showAlert();
+    }
+  }
+
+  /** Key down on the wall key: holding it sets the wall back to automatic. */
+  pressWall(action) {
+    const timer = setTimeout(() => { this.holds.delete(action.id); this.setWall({ view: 'auto' }, action); }, LONG_PRESS_MS);
+    this.holds.set(action.id, timer);
+  }
+
+  /** Key up before the timer fired: a short tap shows the next view on the wall. */
+  releaseWall(action) {
+    const timer = this.holds.get(action.id);
+    if (!timer) return;
+    clearTimeout(timer);
+    this.holds.delete(action.id);
+    return this.setWall({ next: true }, action);
+  }
+
+  async setWall(body, action) {
+    try {
+      const r = await this.client.setWall(body);
+      if (!r.ok) return await action.showAlert();
+      this.client.wall = r.view; // the stream confirms it a moment later
+      this.renderAll();
+    } catch (e) {
+      streamDeck.logger.error(`wall: ${e.message}`);
       await action.showAlert();
     }
   }
@@ -9811,8 +9853,16 @@ class Alarm extends BoardAction {
   onKeyDown() { this.board.toggleAlarm(); }
 }
 
+class WallView extends BoardAction {
+  manifestId = `${UUID}.wall`;
+  onWillAppear(ev) { this.board.addOther(ev.action, 'wall'); }
+  onWillDisappear(ev) { this.board.removeOther(ev.action.id); }
+  onKeyDown(ev) { return this.board.pressWall(ev.action); }
+  onKeyUp(ev) { return this.board.releaseWall(ev.action); }
+}
+
 // Client for the local claude-deck server (../claude-deck): subscribes to the SSE
-// stream for live session state and calls /api/focus, /api/ack and /api/answer on key presses.
+// stream for live session state and calls /api/focus, /api/ack, /api/answer and /api/wall on key presses.
 // Port and view token come from ~/.claude-deck/config.json (re-read on every connect).
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -9822,6 +9872,7 @@ class DeckClient extends EventEmitter$1 {
     super();
     this.dir = opts.dir || process.env.CLAUDE_DECK_HOME || path.join(os.homedir(), '.claude-deck');
     this.sessions = [];
+    this.wall = 'auto'; // what the wall screen shows, as the server says
     this.connected = false;
     this.lastError = '';
     this.stopped = false;
@@ -9888,6 +9939,7 @@ class DeckClient extends EventEmitter$1 {
     try {
       const st = JSON.parse(data);
       this.sessions = Array.isArray(st.sessions) ? st.sessions : [];
+      if (typeof st.wall === 'string') this.wall = st.wall;
       this.emit('state', this.sessions);
     } catch (e) { this.emit('error', e); }
   }
@@ -9914,6 +9966,8 @@ class DeckClient extends EventEmitter$1 {
 
   focus(id) { return this.post('/api/focus', { id }); }
   ack(id, acked = true) { return this.post('/api/ack', { id, acked }); }
+  /** Switches the wall screen: {next: true} for the next view, {view: 'auto'} back to automatic. */
+  setWall(body) { return this.post('/api/wall', body); }
   /** Answers a permission prompt (allow or deny). The server refuses unless its config has allowAnswers. */
   answer(id, answer) { return this.post('/api/answer', { id, answer }, (cfg) => `&control=${encodeURIComponent(cfg.control)}`); }
 }
@@ -9923,7 +9977,7 @@ class DeckClient extends EventEmitter$1 {
 const client = new DeckClient();
 const board = new Board(client);
 
-for (const Action of [SessionSlot, NextUrgent, Overview, ProfileFilter, Page, Alarm]) {
+for (const Action of [SessionSlot, NextUrgent, Overview, ProfileFilter, Page, Alarm, WallView]) {
   streamDeck.actions.registerAction(new Action(board));
 }
 

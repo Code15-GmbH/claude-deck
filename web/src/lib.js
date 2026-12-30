@@ -3,7 +3,7 @@
 export const PROFILES = {
   main: { label: 'Normal', color: 'var(--p-main)' },
   'code15-belege': { label: 'Belege', color: 'var(--p-belege)' },
-  planni: { label: 'Planung', color: 'var(--p-planni)' },
+  planni: { label: 'planni', color: 'var(--p-planni)' },
 };
 export const profileOf = (name) => PROFILES[name] || { label: name, color: 'var(--p-other)' };
 
@@ -170,13 +170,13 @@ const STAGGER_FROM = 9; // from this many agents on, neighbours alternate betwee
  * order is by name, so a node only moves when sessions come or go. Ended sessions are left out.
  * `em` is the font size of the stage in px: it says how much room labels and project names need.
  */
-export function network(sessions, { width, height, em = 16 }) {
+export function network(sessions, { width, height, em = 16, labelEm = 12 }) {
   const live = sessions.filter((s) => s.status !== 'ended');
   const groups = new Map();
   for (const s of live) groups.set(projectOf(s), [...(groups.get(projectOf(s)) || []), s]);
   const names = [...groups.keys()].sort((a, b) => a.localeCompare(b, 'de'));
   const cx = width / 2, cy = height / 2;
-  const rx = Math.max(width * 0.2, width / 2 - em * 12 - 28);
+  const rx = Math.max(width * 0.2, width / 2 - em * labelEm - 28); // labelEm: room for a label beside a dot
   const ry = Math.max(height * 0.22, height / 2 - em * 4.6); // room for a label of three lines above and below
   const slot = (2 * Math.PI) / (live.length + names.length * GAP || 1);
   const stagger = live.length >= STAGGER_FROM;
@@ -211,4 +211,76 @@ export function network(sessions, { width, height, em = 16 }) {
     at += sector;
   }
   return { hub: { x: Math.round(cx), y: Math.round(cy) }, projects, agents };
+}
+
+// --- wall screen ---------------------------------------------------------------
+export const WALL_LABEL = { auto: 'Automatik', liste: 'Liste', netz: 'Netz', tag: 'Tag' };
+export const CLEAR_MS = 30 * 60e3; // a finished session without a question leaves the wall by itself after this long
+
+/**
+ * The sessions as the wall shows them: a turn that finished without a question more than
+ * `clearMs` ago counts as checked off. Only the wall does this; the board and the Stream Deck
+ * keep it until you check it off yourself. clearMs 0 turns it off.
+ */
+export function wallSessions(sessions, now, clearMs = CLEAR_MS) {
+  if (!clearMs) return sessions;
+  return sessions.map((s) => (s.status === 'done' && !s.asks && !s.ackedAt && s.attentionAt && now - s.attentionAt > clearMs
+    ? { ...s, ackedAt: s.attentionAt + clearMs } : s));
+}
+
+/**
+ * What the wall shows, each list in the order of the Stream Deck keys (`order`: session ids):
+ * answers (permission prompts, then questions), done, working, quiet. `num` maps a session id
+ * to its key number, `level` is the loudest thing open, `oldest` the longest wait among the answers.
+ */
+export function wall(sessions, order, now) {
+  const num = new Map((order || []).map((id, i) => [id, i + 1]));
+  const at = (s) => num.get(s.id) || 1e6;
+  const live = sessions.filter((s) => s.status !== 'ended').sort((a, b) => at(a) - at(b));
+  const of = (state) => live.filter((s) => stateOf(s) === state);
+  const answers = [...of('waiting'), ...of('asks')];
+  const done = of('done');
+  const quiet = of('idle').sort((a, b) => Math.max(b.updatedAt || 0, b.ackedAt || 0) - Math.max(a.updatedAt || 0, a.ackedAt || 0));
+  return {
+    num, answers, done, working: of('working'), quiet,
+    permissions: of('waiting').length,
+    questions: of('asks').length,
+    level: of('waiting').length ? 'waiting' : answers.length ? 'asks' : 'calm',
+    oldest: Math.max(0, ...answers.map((s) => now - (s.attentionAt || now))),
+    lastDone: Math.max(0, ...live.map((s) => (s.status === 'done' ? s.attentionAt || 0 : 0))),
+  };
+}
+
+/** What the wall draws for a view: on "auto" the list while an answer is open, the net otherwise. */
+export const wallLayout = (view, model) => (WALL_LABEL[view] && view !== 'auto' ? view : model.answers.length ? 'liste' : 'netz');
+
+/** Short warnings for the wall's footer: red checks, a context that runs full, a session that hangs. */
+export function warnings(sessions, now) {
+  const out = [];
+  for (const s of sessions) {
+    if (s.status === 'ended') continue;
+    const name = projectOf(s);
+    const pr = s.git?.pr;
+    if (pr && pr.state !== 'MERGED' && pr.state !== 'CLOSED' && (pr.checks === 'fail' || pr.checks === 'pending')) {
+      out.push({ kind: pr.checks, text: `${pr.checks === 'fail' ? 'CI rot' : 'CI läuft'} · ${name} PR #${pr.number}` });
+    }
+    const c = contextOf(s);
+    if (c?.pct >= 80) out.push({ kind: c.pct >= 90 ? 'fail' : 'pending', text: `Kontext ${c.pct} % · ${name}` });
+    if (stalled(s, now)) out.push({ kind: 'pending', text: `still seit ${span(now - s.activityAt)} · ${name}` });
+  }
+  const seen = new Set();
+  return out.filter((w) => !seen.has(w.text) && seen.add(w.text)).sort((a, b) => (a.kind === 'fail' ? 0 : 1) - (b.kind === 'fail' ? 0 : 1));
+}
+
+/** Token use of the last five hours per profile, as bars relative to the busiest one. */
+export function usageBars(usage) {
+  const list = Object.entries(usage?.profiles || {}).filter(([, u]) => u.h5 > 0);
+  const most = Math.max(1, ...list.map(([, u]) => u.h5));
+  return list.map(([name, u]) => ({ name, ...profileOf(name), text: tokens(u.h5), pct: Math.max(2, Math.round((u.h5 / most) * 100)) }));
+}
+
+/** "12 min", "1 h 05": a waiting time short enough for the wall. */
+export function shortSpan(ms) {
+  const m = Math.max(0, Math.floor(ms / 60e3));
+  return m < 60 ? `${m} min` : `${Math.floor(m / 60)} h ${String(m % 60).padStart(2, '0')}`;
 }

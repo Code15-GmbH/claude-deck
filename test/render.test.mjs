@@ -86,3 +86,14 @@ test('renderPage and renderAlarm', () => {
   assert.ok(decode(R.renderAlarm(true)).includes('>an<'));
   assert.ok(decode(R.renderAlarm(false)).includes('>aus<'));
 });
+
+test('renderWall names the view and says how to get back to automatic', () => {
+  const auto = decode(R.renderWall('auto'));
+  assert.ok(auto.includes('WAND') && auto.includes('>Automatik<') && auto.includes('schaltet selbst'));
+  const net = decode(R.renderWall('netz'));
+  assert.ok(net.includes('>Netz<') && net.includes('halten: Automatik') && net.includes(R.C.blue));
+  assert.ok(decode(R.renderWall('nonsense')).includes('>Automatik<'));
+  const off = decode(R.renderWall('netz', false));
+  assert.ok(off.includes('>offline<') && !off.includes(`height="6" fill="${R.C.blue}"`));
+  assert.ok(decode(R.renderWall()).includes('>Automatik<'));
+});

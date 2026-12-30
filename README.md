@@ -59,7 +59,7 @@ npm run plugin:link        # symlinks plugin/de.code15.claude-sessions.sdPlugin 
 npm run plugin:restart     # starts the plugin (also after every build)
 ```
 
-The Stream Deck app now lists a category **Claude Sessions** with six actions. Drag them onto keys by hand or import the ready-made layout for a Stream Deck MK.2 (5 × 3):
+The Stream Deck app now lists a category **Claude Sessions** with seven actions. Drag them onto keys by hand or import the ready-made layout for a Stream Deck MK.2 (5 × 3):
 
 ```sh
 npm run plugin:profile     # writes plugin/dist/Claude Sessions.streamDeckProfile
@@ -76,6 +76,7 @@ Then select the profile "Claude Sessions" in the Stream Deck app. For another de
 | **Profile filter** | Current profile or "alle" | Cycles through the profiles |
 | **Page** | Page x/y, how many sessions are visible | Pages forward when more sessions run than session keys exist. The last session slot then shows "+N weitere" and pages as well. |
 | **Alarm** | on/off | Plays a sound as soon as a session newly waits for a permission |
+| **Wand** (not in the ready-made layout: drag it onto a key) | Which view the wall screen shows | Shows the next view on the wall: Automatik, Liste, Netz, Tag. Hold for 0.6 s to go back to Automatik. See [Wall screen](#wall-screen). |
 
 Session keys need no settings; their position on the deck defines the order. Profile filter and alarm are remembered.
 
@@ -99,7 +100,7 @@ Key labels and the dashboard are in German for now.
 
 ## Dashboard
 
-Open `http://<mac>.local:4777/?key=<viewToken>` on a tablet (`npm run urls` prints the links). The device remembers the key. The switch in the top bar changes between three views:
+Open `http://<mac>.local:4777/?key=<viewToken>` on a tablet (`npm run urls` prints the links). The device remembers the key. The switch in the top bar changes between three views, and **Wand** opens the [wall screen](#wall-screen):
 
 - **Board**: what needs you on the left, what is working on the right, the rest below. A working strip says what the session is on ("Shell: Run tests"), a permission strip says which call waits.
 - **Netz**: the hub in the middle, one node per project, each open session on its project, its running subagents as small dots beside it. Sessions in a worktree or a subfolder hang on their repository. A click on a session shows task, result, current tool, subagents, context size and checkout, and can jump to its terminal. Mouse wheel or pinch zooms towards the pointer, dragging moves the net, the percentage at the top right goes back to 100 %.
@@ -112,7 +113,7 @@ What the colours mean, in every view:
 | Freigabe | red | a permission prompt is open |
 | Frage | pink | the turn is finished and its answer ends with a question to you |
 | Arbeitet | blue | working; grey and "still seit …" when the transcript has been silent for more than 10 minutes |
-| Fertig | amber | finished, not picked up yet |
+| Fertig | green | finished, not picked up yet |
 | Bereit | grey | idle, checked off, or stopped with Esc |
 
 A permission or question that stays open gets louder: after 2, 10 and 30 minutes the node grows and pulses faster, and with sound on it chimes again every 5 minutes. A session shows "Kontext 85 %" from 80 % on, and the pull request of its branch with the state of its checks.
@@ -122,17 +123,38 @@ URL options:
 | Option | Effect |
 |---|---|
 | `view=board\|netz\|tag` | opens that view |
-| `rotate=30` | wall screen: changes the view every 30 s; `views=board,netz,tag` picks which (default `board,netz`) |
+| `view=wand` | the wall screen, see below; `wall=liste\|netz\|tag` pins this device to one of its views, `clear=30` sets the minutes until a finished session leaves it (0 = never) |
+| `rotate=30` | changes the view every 30 s; `views=board,netz,tag` picks which (default `board,netz`). Not used by `view=wand`, which switches by itself |
 | `night=22-7` | wall screen: dims between 22 and 7 o'clock, unless a permission or question is open |
 | `minimal=1` | hides prompts, results and commands |
 | `sound=1` | chimes on finished and permission |
 | `still=1` | disables animations |
 | `control=<controlToken>` | shows Erlauben/Ablehnen, see below |
 
+### Wall screen
+
+`view=wand` is one fixed screen for a monitor you read from a distance and do not touch. Nothing scrolls and nothing rotates by the clock:
+
+- **Bar**: dark while nothing waits, pink while a question is open, red while a permission is open, with the counts and how long the oldest has waited.
+- **Liste**: on the left what needs an answer, with the command or the question in its own words (while nothing waits: what is working); on the right what finished, what is working and what is quiet.
+- **Netz**: the network view with larger labels. With more than nine sessions the idle ones keep only their number.
+- **Footer**: tokens of the last five hours per profile, warnings (red or running checks, context from 80 %, sessions that went silent), and which view is on.
+
+The number on every session is its key on the Stream Deck, counted in reading order with the profile filter on "alle" and on the first page. A session that finished without a question leaves the wall by itself after 30 minutes; on the board and on the Stream Deck it stays until you check it off.
+
+The server knows which view the wall shows, and every wall screen follows. **Automatik** shows the list while a permission or question is open and the net otherwise. The Stream Deck key **Wand** or a call switches it:
+
+```sh
+curl -X POST "http://localhost:4777/api/wall?key=<viewToken>" -d '{"next":true}'       # next view
+curl -X POST "http://localhost:4777/api/wall?key=<viewToken>" -d '{"view":"auto"}'     # auto, liste, netz or tag
+```
+
+Put such a call on a keyboard shortcut to switch the wall from the Mac. A wall screen also reloads itself when the dashboard was rebuilt.
+
 For a Raspberry Pi wall screen (Raspberry Pi OS with desktop), run this on the Pi as the desktop user. The server hands the script out itself; it installs Chromium if needed, opens the link full screen at every login, waits until the Mac answers, turns on autologin and turns off screen blanking:
 
 ```sh
-curl -fsSL http://<mac>.local:4777/pi-kiosk.sh | bash -s -- "http://<mac>.local:4777/?key=<viewToken>&rotate=30&night=22-7"
+curl -fsSL http://<mac>.local:4777/pi-kiosk.sh | bash -s -- "http://<mac>.local:4777/?key=<viewToken>&view=wand&night=22-7"
 sudo reboot
 ```
 
@@ -156,10 +178,11 @@ All calls except `/api/event` take the view token as `?key=` or as a bearer toke
 | Call | Purpose |
 |---|---|
 | `POST /api/event` (bearer `ingestToken`) | hook events |
-| `GET /api/state` | current board as JSON |
+| `GET /api/state` | current board as JSON, with `wall` (the wall's view), `order` (session ids in Stream Deck key order) and `build` |
 | `GET /api/stream` | Server-Sent Events, full state on every change |
 | `POST /api/ack` `{id, acked}` | mark a finished or waiting session as seen, or put it back |
 | `POST /api/focus` `{id}` | bring the session's terminal to the front, answers `{ok, reason}` |
+| `POST /api/wall` `{view}` or `{next: true}` | set what the wall screen shows: `auto`, `liste`, `netz`, `tag`, or the next of these; answers `{ok, view}` |
 | `GET /api/history?from=<ms>` | state changes since then, plus the state each session was in at that time |
 | `POST /api/answer?control=<controlToken>` `{id, answer}` | answer a permission prompt with `allow` or `deny`; 403 unless `allowAnswers` is on |
 | `GET /api/health` | `{ok: true}` |

@@ -56,6 +56,7 @@ function Detail({ s, state, now, minimal, onFocus, onAnswer, canAnswer, onClose 
 }
 
 const HOME = { k: 1, x: 0, y: 0 };
+const WALL_LABELS = 9; // up to this many sessions every one gets a full label on the wall
 
 // Wheel and pinch zoom towards the pointer, dragging moves the net. `moved` tells a drag from a click.
 function useZoom(stage) {
@@ -105,20 +106,23 @@ function useZoom(stage) {
   return { view, handlers, step, reset: () => setView(HOME) };
 }
 
-export default function Network({ sessions, now, minimal, onFocus, onAnswer, canAnswer }) {
+// `wall`: drawn for the wall screen (larger labels, no zoom buttons); `numbers`: session id -> Stream Deck key number.
+export default function Network({ sessions, now, minimal, onFocus, onAnswer, canAnswer, wall = false, numbers = null }) {
   const stage = useRef(null);
   const size = useSize(stage);
   const zoom = useZoom(stage);
   const [selected, setSelected] = useState(null);
   const net = useMemo(
-    () => (size ? network(sessions, { width: size.width, height: size.height, em: size.fs }) : null),
-    [sessions, size],
+    () => (size ? network(sessions, { width: size.width, height: size.height, em: size.fs, labelEm: wall ? 17.5 : 12 }) : null),
+    [sessions, size, wall],
   );
   const current = selected && net?.agents.find((a) => a.id === selected);
   const projectAt = new Map((net?.projects || []).map((p) => [p.name, p]));
+  // a full wall: idle sessions keep their key number and drop the label, so the busy ones stay readable
+  const crowded = wall && (net?.agents.length || 0) > WALL_LABELS;
 
   return (
-    <section className="net" ref={stage} onClick={() => setSelected(null)} {...zoom.handlers}>
+    <section className={`net ${wall ? 'net-wall' : ''}`} ref={stage} onClick={() => setSelected(null)} {...zoom.handlers}>
       {net && (
         <div className="net-world" style={{ transform: `translate(${zoom.view.x}px, ${zoom.view.y}px) scale(${zoom.view.k})` }}>
           <svg className="net-links" width={size.width} height={size.height} aria-hidden>
@@ -151,22 +155,26 @@ export default function Network({ sessions, now, minimal, onFocus, onAnswer, can
           {net.agents.map(({ id, s, x, y, state, side }) => (
             <button
               key={id}
-              className={`net-agent ${state} ${side} u${urgency(s, now)} ${stalled(s, now) ? 'stalled' : ''} ${selected === id ? 'selected' : ''}`}
+              className={`net-agent ${state} ${side} u${urgency(s, now)} ${stalled(s, now) ? 'stalled' : ''} ${selected === id ? 'selected' : ''} ${crowded && state === 'idle' ? 'compact' : ''}`}
               style={{ left: x, top: y, '--band': profileOf(s.profile).color }}
               onClick={(e) => { e.stopPropagation(); setSelected(selected === id ? null : id); }}
             >
               <span className="dot" />
-              <span className="tag">
-                <span className="tag-title">{s.title || (minimal ? '' : s.prompt) || 'ohne Titel'}</span>
-                <span className="tag-sub">{when(s, now)}</span>
-                {!minimal && activity(s) && <span className="tag-act">{activity(s)}</span>}
-                {(contextOf(s)?.pct >= 80 || s.git?.pr) && (
-                  <span className="marks">
-                    {contextOf(s)?.pct >= 80 && <span className="mark pending">Kontext {contextOf(s).pct} %</span>}
-                    {gitBadges(s).filter((m) => m.kind !== 'dirty' && m.kind !== 'ahead').map((m) => <span key={m.text} className={`mark ${m.kind}`}>{m.text}</span>)}
-                  </span>
-                )}
-              </span>
+              {!(crowded && state === 'idle' && !numbers?.get(id)) && <span className="tag">
+                {numbers?.get(id) > 0 && <span className="tag-num">{numbers.get(id)}</span>}
+                <span className="tag-text">
+                  <span className="tag-title">{s.title || (minimal ? '' : s.prompt) || 'ohne Titel'}</span>
+                  {/* the wall has room for two lines: what a working session is on, else how long */}
+                  {(!wall || minimal || !activity(s) || state !== 'working') && <span className="tag-sub">{when(s, now)}</span>}
+                  {!minimal && activity(s) && (!wall || state === 'working') && <span className="tag-act">{activity(s)}</span>}
+                  {!wall && (contextOf(s)?.pct >= 80 || s.git?.pr) && (
+                    <span className="marks">
+                      {contextOf(s)?.pct >= 80 && <span className="mark pending">Kontext {contextOf(s).pct} %</span>}
+                      {gitBadges(s).filter((m) => m.kind !== 'dirty' && m.kind !== 'ahead').map((m) => <span key={m.text} className={`mark ${m.kind}`}>{m.text}</span>)}
+                    </span>
+                  )}
+                </span>
+              </span>}
             </button>
           ))}
         </div>

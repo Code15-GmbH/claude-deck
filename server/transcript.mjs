@@ -22,6 +22,12 @@ export function endsWithQuestion(text) {
   return last.endsWith('?');
 }
 
+/** The question an answer ends with, without Markdown marks; '' when it does not end with one. */
+export function lastQuestion(text) {
+  if (!endsWithQuestion(text)) return '';
+  return clip(String(text).trim().split('\n').pop().replace(/^[\s>#*_`-]+/, '').replace(/[*_`]+/g, ''), 240);
+}
+
 /** The part of a tool call worth showing: the command, the file, the search. */
 export function toolDetail(name, input = {}) {
   if (name === 'Bash') return { label: clip(input.description, 80), detail: clip(input.command, 300) };
@@ -96,6 +102,7 @@ export function summarize(st) {
     context: st.context,
     model: st.model,
     asks: endsWithQuestion(st.lastText),
+    question: lastQuestion(st.lastText), // the clipped lastMessage of the hook has lost its end
     interruptedAt: st.interruptedAt, // when the turn was stopped with Esc, 0 otherwise
     // ask: called but not started (a permission prompt, or about to start); run: running; done: finished
     tool: t ? { name: t.name, label: t.label, detail: t.detail, state: !open ? 'done' : open.started ? 'run' : 'ask' } : null,

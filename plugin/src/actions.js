@@ -1,4 +1,4 @@
-// The board (shared state: filter, page, alarm, which key is which slot) and the six
+// The board (shared state: filter, page, alarm, which key is which slot) and the seven
 // Stream Deck actions. Session slots need no settings: every "Session" key on a device
 // gets its slot number from its position (reading order), so you just drag as many
 // of them onto the deck as you like.
@@ -106,6 +106,7 @@ export class Board {
         break;
       }
       case 'alarm': img = R.renderAlarm(this.alarm); break;
+      case 'wall': img = R.renderWall(this.client.wall, connected); break;
       default: return;
     }
     o.action.setImage(img).catch((e) => streamDeck.logger.warn(`setImage: ${e.message}`));
@@ -169,6 +170,33 @@ export class Board {
       await action.showOk();
     } catch (e) {
       streamDeck.logger.error(`focus: ${e.message}`);
+      await action.showAlert();
+    }
+  }
+
+  /** Key down on the wall key: holding it sets the wall back to automatic. */
+  pressWall(action) {
+    const timer = setTimeout(() => { this.holds.delete(action.id); this.setWall({ view: 'auto' }, action); }, LONG_PRESS_MS);
+    this.holds.set(action.id, timer);
+  }
+
+  /** Key up before the timer fired: a short tap shows the next view on the wall. */
+  releaseWall(action) {
+    const timer = this.holds.get(action.id);
+    if (!timer) return;
+    clearTimeout(timer);
+    this.holds.delete(action.id);
+    return this.setWall({ next: true }, action);
+  }
+
+  async setWall(body, action) {
+    try {
+      const r = await this.client.setWall(body);
+      if (!r.ok) return await action.showAlert();
+      this.client.wall = r.view; // the stream confirms it a moment later
+      this.renderAll();
+    } catch (e) {
+      streamDeck.logger.error(`wall: ${e.message}`);
       await action.showAlert();
     }
   }
@@ -242,4 +270,12 @@ export class Alarm extends BoardAction {
   onWillAppear(ev) { this.board.addOther(ev.action, 'alarm'); }
   onWillDisappear(ev) { this.board.removeOther(ev.action.id); }
   onKeyDown() { this.board.toggleAlarm(); }
+}
+
+export class WallView extends BoardAction {
+  manifestId = `${UUID}.wall`;
+  onWillAppear(ev) { this.board.addOther(ev.action, 'wall'); }
+  onWillDisappear(ev) { this.board.removeOther(ev.action.id); }
+  onKeyDown(ev) { return this.board.pressWall(ev.action); }
+  onKeyUp(ev) { return this.board.releaseWall(ev.action); }
 }

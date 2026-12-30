@@ -1,5 +1,5 @@
 // Client for the local claude-deck server (../claude-deck): subscribes to the SSE
-// stream for live session state and calls /api/focus, /api/ack and /api/answer on key presses.
+// stream for live session state and calls /api/focus, /api/ack, /api/answer and /api/wall on key presses.
 // Port and view token come from ~/.claude-deck/config.json (re-read on every connect).
 import { EventEmitter } from 'node:events';
 import fs from 'node:fs';
@@ -13,6 +13,7 @@ export class DeckClient extends EventEmitter {
     super();
     this.dir = opts.dir || process.env.CLAUDE_DECK_HOME || path.join(os.homedir(), '.claude-deck');
     this.sessions = [];
+    this.wall = 'auto'; // what the wall screen shows, as the server says
     this.connected = false;
     this.lastError = '';
     this.stopped = false;
@@ -79,6 +80,7 @@ export class DeckClient extends EventEmitter {
     try {
       const st = JSON.parse(data);
       this.sessions = Array.isArray(st.sessions) ? st.sessions : [];
+      if (typeof st.wall === 'string') this.wall = st.wall;
       this.emit('state', this.sessions);
     } catch (e) { this.emit('error', e); }
   }
@@ -105,6 +107,8 @@ export class DeckClient extends EventEmitter {
 
   focus(id) { return this.post('/api/focus', { id }); }
   ack(id, acked = true) { return this.post('/api/ack', { id, acked }); }
+  /** Switches the wall screen: {next: true} for the next view, {view: 'auto'} back to automatic. */
+  setWall(body) { return this.post('/api/wall', body); }
   /** Answers a permission prompt (allow or deny). The server refuses unless its config has allowAnswers. */
   answer(id, answer) { return this.post('/api/answer', { id, answer }, (cfg) => `&control=${encodeURIComponent(cfg.control)}`); }
 }
