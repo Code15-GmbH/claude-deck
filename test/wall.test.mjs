@@ -40,6 +40,7 @@ test('wallSessions checks a finished turn off after the clear time, unless it as
   ];
   const out = wallSessions(sessions, NOW);
   assert.equal(out[0].ackedAt, NOW - 31 * MIN + CLEAR_MS);
+  assert.equal(out[0].cleared, true);
   assert.equal(sessions[0].ackedAt, undefined); // the session itself stays as it is
   assert.deepEqual(out.slice(1), sessions.slice(1));
   assert.equal(wallSessions(sessions, NOW, 0), sessions); // 0: never
@@ -62,7 +63,7 @@ test('wall sorts each list by key number and says how loud it is', () => {
   assert.deepEqual(m.answers.map((s) => s.id), ['perm', 'q']); // permissions before questions
   assert.deepEqual(m.working.map((s) => s.id), ['work1', 'work2', 'unnumbered']);
   assert.deepEqual(m.done.map((s) => s.id), ['done']);
-  assert.deepEqual(m.quiet.map((s) => s.id), ['idle-new', 'idle-old']);
+  assert.deepEqual(m.quiet.map((s) => s.id), ['idle-new', 'idle-old']); // by key number, like every list
   assert.equal(m.num.get('q'), 4);
   assert.equal(m.num.get('unnumbered'), undefined);
   assert.deepEqual([m.permissions, m.questions, m.level], [1, 1, 'waiting']);

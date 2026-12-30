@@ -4,89 +4,71 @@ import Network from './Network.jsx';
 import Day from './Day.jsx';
 
 // Wall screen: one fixed screen for a monitor you read from a distance and do not touch.
-// A bar that says at a glance whether something waits, then the list or the net, then a footer
+// A slim bar that says at a glance whether something waits, then three lanes or the net, then a footer
 // with what you would otherwise look up. The numbers are the Stream Deck keys. The server says
 // which view is on (snap.wall, set by the Stream Deck key or POST /api/wall); "auto" shows the
 // list while a permission or question is open and the net otherwise. The logic is in lib.js.
 
-const CARDS = 3; // large cards that fit the left column
-const ROWS = 7; // compact rows that fit the right column
+const TALL = 4; // rows with the task that fit a lane
+const SHORT = 7; // one-line rows that fit the last lane
 
 const plural = (n, one, many) => (n === 1 ? one : many);
 
-function Card({ s, n, now, minimal }) {
+// One session in a lane. `tall` rows also say what the task was.
+function Row({ s, n, now, minimal, kind, tall }) {
   const p = profileOf(s.profile);
-  const state = s.status === 'waiting' ? 'waiting' : s.status === 'working' ? 'working' : 'asks';
+  const still = stalled(s, now);
   const doing = activity(s);
-  const line = minimal ? '' : state === 'waiting' ? (s.tool?.state === 'ask' ? [doing, s.tool.detail !== s.tool.label && s.tool.detail].filter(Boolean).join(' · ') : s.waitingReason)
-    : state === 'asks' ? s.question || s.lastMessage
-    : [doing, s.subagents?.length ? `${s.subagents.length} Helfer` : ''].filter(Boolean).join(' · ');
-  const since = state === 'working' ? now - (s.turnStartedAt || s.updatedAt) : now - (s.attentionAt || now);
+  const cmd = kind === 'waiting' && s.tool?.state === 'ask';
+  const line = minimal ? '' : kind === 'waiting' ? (cmd ? s.tool.detail || doing : s.waitingReason)
+    : kind === 'asks' ? s.question || s.lastMessage
+    : kind === 'working' ? [doing, s.subagents?.length ? `${s.subagents.length} Helfer` : ''].filter(Boolean).join(' · ')
+    : s.title || s.prompt;
+  const when = kind === 'waiting' || kind === 'asks' ? `seit ${shortSpan(now - (s.attentionAt || now))}`
+    : kind === 'working' ? (still ? `still ${shortSpan(now - s.activityAt)}` : shortSpan(now - (s.turnStartedAt || s.updatedAt)))
+    : ago(now - (s.status === 'done' ? s.attentionAt || now : Math.max(s.updatedAt || 0, s.ackedAt || 0))); // a finished turn: since it finished
   return (
-    <article className={`wcard ${state} ${stalled(s, now) ? 'stalled' : ''}`}>
-      <div className="wnum">{n || ''}</div>
-      <div className="wcard-body">
-        <div className="wcard-head">
+    <article className={`wrow ${kind} ${tall ? 'tall' : ''} ${still ? 'stalled' : ''} ${s.cleared ? 'cleared' : ''}`}>
+      <span className="wnum">{n || ''}</span>
+      <div className="wrow-body">
+        <div className="wrow-head">
           <span className="wname">{projectOf(s)}</span>
-          {state !== 'working' && <span className="wchip">{state === 'waiting' ? 'FREIGABE' : 'FRAGE'}</span>}
           <span className="wprofile" style={{ color: p.color }}>{p.label}</span>
-          <span className="wsince">{stalled(s, now) ? `still ${shortSpan(now - s.activityAt)}` : `${state === 'working' ? 'läuft' : 'seit'} ${shortSpan(since)}`}</span>
+          <span className="wwhen">{when}</span>
         </div>
-        {line && <div className={`wline ${state === 'waiting' && s.tool?.state === 'ask' ? 'cmd' : ''}`}>{line}</div>}
-        {!minimal && (s.prompt || s.title) && <div className="wsub">{s.prompt ? `Auftrag: ${s.prompt}` : s.title}</div>}
+        <div className={`wline ${cmd ? 'cmd' : ''}`}>{line || (minimal ? '' : '—')}</div>
+        {tall && !minimal && s.prompt && <div className="wsub">Auftrag: {s.prompt}</div>}
       </div>
     </article>
   );
 }
 
-function Row({ s, n, now, minimal, kind }) {
-  const still = stalled(s, now);
-  const text = kind === 'working' ? [activity(s), s.subagents?.length ? `${s.subagents.length} Helfer` : ''].filter(Boolean).join(' · ') : s.title || s.prompt;
-  const when = kind === 'working' ? (still ? `still ${shortSpan(now - s.activityAt)}` : shortSpan(now - (s.turnStartedAt || s.updatedAt)))
-    : kind === 'done' ? shortSpan(now - (s.attentionAt || now)) : ago(now - Math.max(s.updatedAt || 0, s.ackedAt || 0));
+function Lane({ title, hint, kind, items, cap, empty, m, now, minimal, tall }) {
   return (
-    <div className={`wrow ${kind} ${still ? 'stalled' : ''}`}>
-      <span className="wnum">{n || ''}</span>
-      <span className="wname">{projectOf(s)}</span>
-      <span className="wtext">{minimal ? '' : text || '—'}</span>
-      <span className="wwhen">{when}</span>
-    </div>
+    <section className={`wlane ${kind}`}>
+      <h2>{title}<small>{hint}</small></h2>
+      {items.slice(0, cap).map(({ s, kind: k }) => <Row key={s.id} s={s} n={m.num.get(s.id)} now={now} minimal={minimal} kind={k} tall={tall} />)}
+      {items.length === 0 && <div className="wempty">{empty}</div>}
+      {items.length > cap && <div className="wmore">und {items.length - cap} weitere: {items.slice(cap).map(({ s }) => `${m.num.get(s.id) || ''} ${projectOf(s)}`.trim()).join(' · ')}</div>}
+    </section>
   );
 }
 
+// Three lanes: what needs you, what is working, what finished or is quiet.
 function List({ m, now, minimal }) {
-  const calm = m.answers.length === 0;
-  const main = calm ? m.working : m.answers;
-  const side = [
-    ...m.done.map((s) => ({ s, kind: 'done' })),
-    ...(calm ? [] : m.working.map((s) => ({ s, kind: 'working' }))),
-    ...m.quiet.map((s) => ({ s, kind: 'quiet' })),
-  ];
-  const shown = side.slice(0, ROWS);
-  const heads = { done: 'Fertig', working: 'In Arbeit', quiet: 'Ruhig' };
+  const as = (list, kind) => list.map((s) => ({ s, kind: kind || (s.status === 'waiting' ? 'waiting' : 'asks') }));
+  const shared = { m, now, minimal };
   return (
     <div className="wlist">
-      <section className="wmain">
-        <h2 className={calm ? 'working' : ''}>{calm ? 'In Arbeit' : 'Braucht deine Antwort'}<small>Nummer = Taste auf dem Stream Deck</small></h2>
-        {main.slice(0, CARDS).map((s) => <Card key={s.id} s={s} n={m.num.get(s.id)} now={now} minimal={minimal} />)}
-        {main.length === 0 && <div className="wempty">Gerade arbeitet keine Session.</div>}
-        {main.length > CARDS && <div className="wmore">und {main.length - CARDS} weitere: {main.slice(CARDS).map((s) => `${m.num.get(s.id) || ''} ${projectOf(s)}`.trim()).join(' · ')}</div>}
-      </section>
-      <section className="wside">
-        {shown.map(({ s, kind }, i) => (
-          <div key={s.id} className="wside-item">
-            {(i === 0 || shown[i - 1].kind !== kind) && <h2 className={kind}>{heads[kind]}{kind === 'done' && <small>räumt sich nach 30 min selbst ab</small>}</h2>}
-            <Row s={s} n={m.num.get(s.id)} now={now} minimal={minimal} kind={kind} />
-          </div>
-        ))}
-        {side.length > ROWS && <div className="wmore">und {side.length - ROWS} weitere</div>}
-        {side.length === 0 && <div className="wempty">Sonst ist nichts offen.</div>}
-      </section>
+      <Lane title="Braucht dich" hint={m.answers.length} kind="attn" items={as(m.answers)} cap={TALL} empty="Nichts wartet auf dich." tall {...shared} />
+      <Lane title="In Arbeit" hint={m.working.length} kind="working" items={as(m.working, 'working')} cap={TALL} empty="Gerade arbeitet keine Session." tall {...shared} />
+      <Lane title="Fertig und ruhig" hint={`${m.done.length} fertig · ${m.quiet.length} ruhig`} kind="done" items={[...as(m.done, 'done'), ...as(m.quiet, 'quiet')]} cap={SHORT} empty="Nichts fertig oder ruhig." {...shared} />
     </div>
   );
 }
 
-export default function Wall({ snap, now, clock, live, minimal, apiKey, clearMs, onFocus, onAnswer, canAnswer, onNext }) {
+// `live`: the stream delivers; without it the bar says so, because the screen is frozen or still empty.
+export default function Wall({ snap, now, clock, live, connecting, minimal, apiKey, clearMs, onFocus, onAnswer, canAnswer, onNext }) {
   const sessions = useMemo(() => wallSessions(snap?.sessions || [], now, clearMs), [snap, now, clearMs]);
   const m = useMemo(() => wallModel(sessions, snap?.order, now), [sessions, snap, now]);
   const view = WALL_LABEL[snap?.wall] ? snap.wall : 'auto';
@@ -97,18 +79,15 @@ export default function Wall({ snap, now, clock, live, minimal, apiKey, clearMs,
   return (
     <div className="wall">
       <header className={`wbar ${m.level}`}>
-        {m.level === 'calm' ? <span className="wbar-calm">NICHTS WARTET AUF DICH</span> : (
-          <>
-            {m.permissions > 0 && <span className="wbar-big"><b>{m.permissions}</b>{plural(m.permissions, 'FREIGABE', 'FREIGABEN')}</span>}
-            {m.questions > 0 && <span className="wbar-big"><b>{m.questions}</b>{plural(m.questions, 'FRAGE', 'FRAGEN')}</span>}
-          </>
-        )}
-        <span className="wbar-small done"><b>{m.done.length}</b>fertig</span>
+        <span className="wbar-head">{!live ? (connecting ? 'VERBINDE MIT DEM MAC …' : 'KEINE VERBINDUNG ZUM MAC') : m.level === 'calm' ? 'NICHTS WARTET AUF DICH' : [
+          m.permissions && `${m.permissions} ${plural(m.permissions, 'FREIGABE', 'FREIGABEN')}`,
+          m.questions && `${m.questions} ${plural(m.questions, 'FRAGE', 'FRAGEN')}`,
+        ].filter(Boolean).join(' · ')}</span>
+        <span className="wbar-rule" />
         <span className="wbar-small working"><b>{m.working.length}</b>in Arbeit</span>
-        <span className="wbar-right">
-          <span className="wclock">{clock}</span>
-          <span className="wbar-note">{m.level !== 'calm' ? `älteste wartet seit ${shortSpan(m.oldest)}` : m.lastDone ? `zuletzt fertig ${ago(now - m.lastDone)}` : ''}</span>
-        </span>
+        <span className="wbar-small done"><b>{m.done.length}</b>fertig</span>
+        <span className="wbar-note">{m.level !== 'calm' ? `älteste wartet seit ${shortSpan(m.oldest)}` : m.lastDone ? `zuletzt fertig ${ago(now - m.lastDone)}` : ''}</span>
+        <span className="wclock">{clock}</span>
       </header>
 
       {layout === 'tag' ? <div className="wstage"><Day apiKey={apiKey} now={now} usage={snap?.usage} /></div>
@@ -127,7 +106,7 @@ export default function Wall({ snap, now, clock, live, minimal, apiKey, clearMs,
         {warn.length ? warn.map((w) => <span key={w.text} className={`wwarn ${w.kind}`}>{w.text}</span>) : <span className="wfoot-dim">keine Warnungen</span>}
         <span className="wfoot-dim wfoot-push">{m.quiet.length} ruhig</span>
         <button className="wview" onClick={onNext} title="Antippen: nächste Ansicht">Ansicht: {WALL_LABEL[layout]}{view === 'auto' ? ' · Automatik' : ' · fest'}</button>
-        <span className={`wlive ${live ? '' : 'off'}`}>{live ? 'live' : 'keine Verbindung'}</span>
+        <span className={`wlive ${live ? '' : 'off'}`}>{live ? 'live' : connecting ? 'verbinde …' : 'keine Verbindung'}</span>
       </footer>
     </div>
   );

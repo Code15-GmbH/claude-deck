@@ -225,7 +225,7 @@ export const CLEAR_MS = 30 * 60e3; // a finished session without a question leav
 export function wallSessions(sessions, now, clearMs = CLEAR_MS) {
   if (!clearMs) return sessions;
   return sessions.map((s) => (s.status === 'done' && !s.asks && !s.ackedAt && s.attentionAt && now - s.attentionAt > clearMs
-    ? { ...s, ackedAt: s.attentionAt + clearMs } : s));
+    ? { ...s, ackedAt: s.attentionAt + clearMs, cleared: true } : s)); // cleared: still green on the Stream Deck
 }
 
 /**
@@ -240,9 +240,8 @@ export function wall(sessions, order, now) {
   const of = (state) => live.filter((s) => stateOf(s) === state);
   const answers = [...of('waiting'), ...of('asks')];
   const done = of('done');
-  const quiet = of('idle').sort((a, b) => Math.max(b.updatedAt || 0, b.ackedAt || 0) - Math.max(a.updatedAt || 0, a.ackedAt || 0));
   return {
-    num, answers, done, working: of('working'), quiet,
+    num, answers, done, working: of('working'), quiet: of('idle'),
     permissions: of('waiting').length,
     questions: of('asks').length,
     level: of('waiting').length ? 'waiting' : answers.length ? 'asks' : 'calm',

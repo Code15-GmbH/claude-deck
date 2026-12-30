@@ -278,7 +278,7 @@ export default function App() {
   return (
     <main className={`deck ${offline ? 'is-offline' : ''} ${STILL ? 'still' : ''} ${night ? 'night' : ''} ${view === 'wand' ? 'is-wall' : ''}`}>
       {view === 'wand' && (
-        <Wall snap={WALL_PIN && snap ? { ...snap, wall: WALL_PIN } : snap} now={now} clock={clock(now0)} live={!offline && status === 'live'} minimal={MINIMAL} apiKey={KEY} clearMs={CLEAR}
+        <Wall snap={WALL_PIN && snap ? { ...snap, wall: WALL_PIN } : snap} now={now} clock={clock(now0)} live={!offline && status === 'live'} connecting={status === 'connecting'} minimal={MINIMAL} apiKey={KEY} clearMs={CLEAR}
           onFocus={focus} onAnswer={answer} canAnswer={(s) => answerable(s, snap?.answers)} onNext={nextWall} />
       )}
       {view !== 'wand' && <header className="top">

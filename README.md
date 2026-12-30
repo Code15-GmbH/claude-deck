@@ -135,8 +135,8 @@ URL options:
 
 `view=wand` is one fixed screen for a monitor you read from a distance and do not touch. Nothing scrolls and nothing rotates by the clock:
 
-- **Bar**: dark while nothing waits, pink while a question is open, red while a permission is open, with the counts and how long the oldest has waited.
-- **Liste**: on the left what needs an answer, with the command or the question in its own words (while nothing waits: what is working); on the right what finished, what is working and what is quiet.
+- **Bar**: one slim line, dark while nothing waits, pink while a question is open, red while a permission is open, with the counts and how long the oldest has waited. It also says when the connection to the Mac is gone.
+- **Liste**: three lanes of equal width. "Braucht dich" shows the command or the question in its own words, "In Arbeit" what each session is on, both with the task; "Fertig und ruhig" one line per session. A lane that overflows names the rest in one line.
 - **Netz**: the network view with larger labels. With more than nine sessions the idle ones keep only their number.
 - **Footer**: tokens of the last five hours per profile, warnings (red or running checks, context from 80 %, sessions that went silent), and which view is on.
 
